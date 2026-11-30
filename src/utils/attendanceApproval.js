@@ -16,3 +16,17 @@ export const isAttendanceRequestPending = (record, hasCheckInActivity) => {
 
   return hasPendingStatus || record.isApproved === false;
 };
+
+export const isAttendanceApprovalPending = ({
+  record,
+  hasCheckInActivity,
+  isLocallyPending,
+  isRejected,
+  isExplicitlyApproved
+}) => {
+  if (isRejected || isExplicitlyApproved) return false;
+
+  return Boolean(
+    isLocallyPending || isAttendanceRequestPending(record, hasCheckInActivity)
+  );
+};

@@ -24,7 +24,10 @@ import {
   alignBreakRecordsToShift
 } from '../../utils/timelineUtils.js';
 import { filterOutFinanceUsers, filterOutUnknownUsers } from '../../utils/roleFilters.js';
-import { isAttendanceRequestPending } from '../../utils/attendanceApproval.js';
+import {
+  isAttendanceApprovalPending,
+  isAttendanceRequestPending
+} from '../../utils/attendanceApproval.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 
 const parseBirthdayDate = (value) => {
@@ -569,25 +572,19 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
       (hasExplicitApprovedStatus || isAttendanceApproved(ta))
     );
 
-    const isExplicitlyPending = Boolean(
-      !isExplicitlyApproved && hasExplicitPendingStatus
-    );
-
     // Only an explicit approval from the server may clear the local pending request.
     if (isExplicitlyApproved) {
       localStorage.removeItem('kt_attendance_pending_' + todayStr);
       localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
     }
 
-    const hasUnapprovedAttendance = Boolean(
-      !isRejected &&
-      !isExplicitlyApproved &&
-      (localPending || hasExplicitPendingStatus || hasValidCheckInTime || isPresentStatus || isCheckedOutStatus)
-    );
-
-    const isPendingApproval = Boolean(
-      !isRejected && (isExplicitlyPending || hasUnapprovedAttendance)
-    );
+    const isPendingApproval = isAttendanceApprovalPending({
+      record: ta,
+      hasCheckInActivity,
+      isLocallyPending: localPending,
+      isRejected,
+      isExplicitlyApproved
+    });
 
     const hasValidCheckOutTime = Boolean(
       rawCheckOut &&
