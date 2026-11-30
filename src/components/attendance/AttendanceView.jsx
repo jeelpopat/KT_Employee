@@ -14,6 +14,7 @@ import {
   deriveAttendanceStatus,
   deduplicateAttendanceRecordsByDate
 } from '../../utils/timelineUtils.js';
+import { expandHolidayDates, isAttendanceHoliday } from '../../utils/holidayUtils.js';
 
 const getAttendanceTimelineRecords = (payload, depth = 0) => {
   if (Array.isArray(payload)) return payload;
@@ -43,6 +44,9 @@ export const AttendanceView = () => {
   const { userRole } = useApp();
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [attendanceError, setAttendanceError] = useState('');
+  const [holidayError, setHolidayError] = useState('');
+  const [holidayDates, setHolidayDates] = useState([]);
+  const [holidaysLoaded, setHolidaysLoaded] = useState(false);
   const [summaryStats, setSummaryStats] = useState({
     totalWorkingHours: 0,
     presentDays: 0,
@@ -56,6 +60,27 @@ export const AttendanceView = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('all');
   const [selectedMonthStr, setSelectedMonthStr] = useState('');
+
+  const fetchHolidayDates = async () => {
+    setHolidayError('');
+    try {
+      const response = await api.get('/api/holiday/all', { skipCache: true });
+      const payload = response.data;
+      const holidays = Array.isArray(payload)
+        ? payload
+        : payload?.holidays || payload?.data?.holidays || payload?.data;
+      if (!Array.isArray(holidays)) {
+        throw new Error('Holiday response has an invalid format.');
+      }
+
+      setHolidayDates(expandHolidayDates(holidays.filter((holiday) => holiday && holiday.isDefault !== true)));
+    } catch (error) {
+      console.error('Failed to fetch holidays for attendance:', error);
+      setHolidayError('Could not verify official holidays. Some holiday dates may still appear.');
+    } finally {
+      setHolidaysLoaded(true);
+    }
+  };
 
   useEffect(() => {
     const today = new Date();
@@ -71,6 +96,10 @@ export const AttendanceView = () => {
         }
       });
     } catch (e) {}
+  }, []);
+
+  useEffect(() => {
+    fetchHolidayDates();
   }, []);
 
   const fetchAttendance = async (isSilent = false) => {
@@ -279,7 +308,38 @@ export const AttendanceView = () => {
     };
   }, [activeFilterTab, selectedMonthStr]);
 
+  const isHolidayRecord = (record) => isAttendanceHoliday(
+    record.date || record.checkInTime || record.inTime,
+    holidayDates
+  );
+  const hasNoAttendance = (record) => {
+    const status = String(record.status || '').toLowerCase().replace(/[-_]/g, ' ').trim();
+    const otherStatuses = [
+      record.approvalStatus,
+      record.adminStatus,
+      record.checkInStatus,
+      record.leaveStatus
+    ].map((value) => String(value || '').toLowerCase());
+    const checkInTime = String(record.checkInTime || record.inTime || record.checkIn || '').trim();
+    const hasCheckIn = Boolean(
+      checkInTime &&
+      !['--:--', 'null', 'undefined', '00:00', '00:00:00'].includes(checkInTime)
+    );
+
+    return !hasCheckIn &&
+      !record.isRejected &&
+      !record.isPending &&
+      !['leave', 'on leave', 'pending', 'rejected'].some((value) => status.includes(value)) &&
+      !otherStatuses.some((value) => value.includes('leave') || value.includes('pending') || value.includes('reject')) &&
+      !['present', 'late', 'half day', 'checked in', 'on break', 'completed'].includes(status);
+  };
+  const excludedHolidayAbsences = attendanceRecords.filter((record) =>
+    isHolidayRecord(record) && hasNoAttendance(record)
+  ).length;
+  const absentDaysWithoutHolidays = Math.max(0, summaryStats.absentDays - excludedHolidayAbsences);
+
   const filteredRecords = attendanceRecords.filter(record => {
+    if (isHolidayRecord(record)) return false;
     const matchesSearch = (record.date || '').includes(searchQuery);
     const matchesStatus = selectedStatusFilter === 'all' || 
       (record.status || '').toLowerCase() === selectedStatusFilter.toLowerCase() ||
@@ -307,15 +367,18 @@ export const AttendanceView = () => {
   return (
     <div className="w-full max-w-7xl mx-auto space-y-5 sm:space-y-6">
 
-      {attendanceError && (
+      {(attendanceError || holidayError) && (
         <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <div className="flex items-center gap-2">
             <AlertTriangle size={16} className="shrink-0" />
-            <span>{attendanceError}</span>
+            <span>{[attendanceError, holidayError].filter(Boolean).join(' ')}</span>
           </div>
           <button
             type="button"
-            onClick={() => fetchAttendance(false)}
+            onClick={() => {
+              if (attendanceError) fetchAttendance(false);
+              if (holidayError) fetchHolidayDates();
+            }}
             className="shrink-0 font-semibold underline underline-offset-2"
           >
             Retry
@@ -327,7 +390,7 @@ export const AttendanceView = () => {
         {[
           { label: 'Total Hours', value: `${summaryStats.totalWorkingHours.toFixed(1)}h` },
           { label: 'Present Days', value: summaryStats.presentDays },
-          { label: 'Absent Days', value: summaryStats.absentDays },
+          { label: 'Absent Days', value: absentDaysWithoutHolidays },
           { label: 'Half Days', value: summaryStats.halfDays },
         ].map((item, idx) => (
           <div
@@ -436,7 +499,7 @@ export const AttendanceView = () => {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        {isLoading ? (
+        {isLoading || !holidaysLoaded ? (
           <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-3">

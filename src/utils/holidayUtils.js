@@ -44,6 +44,25 @@ export const isWeeklyOffSunday = (value) => {
   return d.getDay() === 0;
 };
 
+export const isAttendanceHoliday = (value, holidayDates = []) => {
+  const norm = normalizeDate(value);
+  if (!norm) return false;
+
+  const date = new Date(`${norm}T00:00:00`);
+  const dayOfMonth = date.getDate();
+  const isSecondOrFourthSaturday = date.getDay() === 6 &&
+    ((dayOfMonth >= 8 && dayOfMonth <= 14) || (dayOfMonth >= 22 && dayOfMonth <= 28));
+  if (isSecondOrFourthSaturday) return true;
+
+  const holidays = Array.isArray(holidayDates) ? holidayDates : [];
+  return holidays.some((holiday) => {
+    const holidayDate = typeof holiday === 'string'
+      ? normalizeDate(holiday)
+      : normalizeDate(holiday?.startDate || holiday?.fromDate || holiday?.holidayDate || holiday?.date);
+    return holidayDate === norm;
+  });
+};
+
 export const isWorkingDay = (dateValue, holidayDates = []) => {
   const norm = normalizeDate(dateValue);
   if (!norm) return false;
