@@ -6,24 +6,24 @@ import {
 import api from "../../api/axios";
 import { GEOFENCE_RADIUS_METERS, TARGET_LAT, TARGET_LNG } from "../../services/attendanceService";
 
+const DEFAULT_SETTINGS = {
+  workStartTime: "09:30",
+  workEndTime: "18:30",
+  gracePeriodMinutes: 15,
+  halfDayHours: 4,
+  fullDayHours: 8,
+  autoCheckOutTime: "23:59",
+  geofenceEnabled: true,
+  latitude: String(TARGET_LAT),
+  longitude: String(TARGET_LNG),
+  radiusMeters: GEOFENCE_RADIUS_METERS,
+  officeWifiSsid: "Kevalon-Office-5G",
+  requireWifiForCheckIn: false,
+  weekendDays: ["Sunday"],
+  saturdayHolidayWeeks: [2, 4]
+};
 
 export default function OfficeSettings() {
-  const DEFAULT_SETTINGS = {
-    workStartTime: "09:30",
-    workEndTime: "18:30",
-    gracePeriodMinutes: 15,
-    halfDayHours: 4,
-    fullDayHours: 8,
-    autoCheckOutTime: "23:59",
-    geofenceEnabled: true,
-    latitude: String(TARGET_LAT),
-    longitude: String(TARGET_LNG),
-    radiusMeters: GEOFENCE_RADIUS_METERS,
-    officeWifiSsid: "Kevalon-Office-5G",
-    requireWifiForCheckIn: false,
-    weekendDays: ["Saturday", "Sunday"]
-  };
-
   const [settings, setSettings] = useState(() => {
     try {
       const saved = localStorage.getItem("kt_office_settings");
@@ -31,6 +31,8 @@ export default function OfficeSettings() {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        weekendDays: (Array.isArray(parsed.weekendDays) ? parsed.weekendDays : DEFAULT_SETTINGS.weekendDays)
+          .filter((day) => String(day).toLowerCase() !== "saturday"),
         latitude: String(TARGET_LAT),
         longitude: String(TARGET_LNG),
         radiusMeters: GEOFENCE_RADIUS_METERS
@@ -43,6 +45,57 @@ export default function OfficeSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState({ type: "", message: "" });
 
+  useEffect(() => {
+    let active = true;
+    const loadSettings = async () => {
+      try {
+        const response = await api.get("/api/office/settings", { skipCache: true });
+        const payload = response.data?.settings ||
+          response.data?.data?.settings ||
+          response.data?.data ||
+          response.data;
+        if (response.data?.success === false || !payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new Error(response.data?.message || "Office settings have an invalid format.");
+        }
+
+        let localSettings = {};
+        try {
+          const parsed = JSON.parse(localStorage.getItem("kt_office_settings") || "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            localSettings = parsed;
+          }
+        } catch (storageError) {
+          console.warn("Could not read saved local office settings:", storageError);
+        }
+        const mergedSettings = {
+          ...DEFAULT_SETTINGS,
+          ...localSettings,
+          ...payload,
+          weekendDays: (Array.isArray(payload.weekendDays)
+            ? payload.weekendDays
+            : Array.isArray(localSettings.weekendDays)
+              ? localSettings.weekendDays
+              : DEFAULT_SETTINGS.weekendDays)
+            .filter((day) => String(day).toLowerCase() !== "saturday"),
+          latitude: String(TARGET_LAT),
+          longitude: String(TARGET_LNG),
+          radiusMeters: GEOFENCE_RADIUS_METERS
+        };
+        if (active) {
+          setSettings(mergedSettings);
+          localStorage.setItem("kt_office_settings", JSON.stringify(mergedSettings));
+        }
+      } catch (apiErr) {
+        console.warn("Could not load shared office settings; using saved local settings:", apiErr);
+      }
+    };
+
+    loadSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleChange = (field, value) => {
     setSettings(prev => ({ ...prev, [field]: value }));
   };
@@ -53,20 +106,23 @@ export default function OfficeSettings() {
     setFeedback({ type: "", message: "" });
 
     try {
-      // 1. Persist to localStorage
-      localStorage.setItem("kt_office_settings", JSON.stringify(settings));
-
-      // 2. Attempt backend persistence
-      try {
-        await api.post("/api/office/settings", settings);
-      } catch (apiErr) {
-        console.warn("Backend office settings endpoint notice (stored locally):", apiErr.message);
+      const settingsToSave = {
+        ...settings,
+        weekendDays: (Array.isArray(settings.weekendDays) ? settings.weekendDays : ["Sunday"])
+          .filter((day) => String(day).toLowerCase() !== "saturday")
+      };
+      const response = await api.post("/api/office/settings", settingsToSave);
+      if (response.data?.success === false) {
+        throw new Error(response.data.message || "Office settings were not saved.");
       }
 
+      localStorage.setItem("kt_office_settings", JSON.stringify(settingsToSave));
+      setSettings(settingsToSave);
       setFeedback({ type: "success", message: "Office attendance settings updated successfully!" });
       setTimeout(() => setFeedback({ type: "", message: "" }), 4000);
-    } catch (err) {
-      setFeedback({ type: "error", message: "Failed to save settings. Please try again." });
+    } catch (error) {
+      console.error("Office settings save failed:", error);
+      setFeedback({ type: "error", message: error.message || "Failed to save settings. Please try again." });
     } finally {
       setIsSaving(false);
     }

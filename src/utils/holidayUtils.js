@@ -12,6 +12,14 @@ const normalizeDate = (value) => {
   return `${year}-${month}-${day}`;
 };
 
+export const DEFAULT_SATURDAY_HOLIDAY_WEEKS = [2, 4];
+
+export const normalizeSaturdayHolidayWeeks = (weeks) => {
+  if (!Array.isArray(weeks)) return [...DEFAULT_SATURDAY_HOLIDAY_WEEKS];
+  return [...new Set(weeks.map(Number).filter((week) => Number.isInteger(week) && week >= 1 && week <= 5))]
+    .sort((a, b) => a - b);
+};
+
 export const expandHolidayDates = (holidays) => {
   if (!Array.isArray(holidays)) return [];
 
@@ -44,15 +52,21 @@ export const isWeeklyOffSunday = (value) => {
   return d.getDay() === 0;
 };
 
-export const isAttendanceHoliday = (value, holidayDates = []) => {
+export const isAttendanceHoliday = (
+  value,
+  holidayDates = [],
+  saturdayHolidayWeeks = DEFAULT_SATURDAY_HOLIDAY_WEEKS
+) => {
   const norm = normalizeDate(value);
   if (!norm) return false;
 
   const date = new Date(`${norm}T00:00:00`);
   const dayOfMonth = date.getDate();
-  const isSecondOrFourthSaturday = date.getDay() === 6 &&
-    ((dayOfMonth >= 8 && dayOfMonth <= 14) || (dayOfMonth >= 22 && dayOfMonth <= 28));
-  if (isSecondOrFourthSaturday) return true;
+  const saturdayWeek = Math.ceil(dayOfMonth / 7);
+  if (
+    date.getDay() === 6 &&
+    normalizeSaturdayHolidayWeeks(saturdayHolidayWeeks).includes(saturdayWeek)
+  ) return true;
 
   const holidays = Array.isArray(holidayDates) ? holidayDates : [];
   return holidays.some((holiday) => {

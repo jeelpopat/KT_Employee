@@ -14,7 +14,12 @@ import {
   deriveAttendanceStatus,
   deduplicateAttendanceRecordsByDate
 } from '../../utils/timelineUtils.js';
-import { expandHolidayDates, isAttendanceHoliday } from '../../utils/holidayUtils.js';
+import {
+  DEFAULT_SATURDAY_HOLIDAY_WEEKS,
+  expandHolidayDates,
+  isAttendanceHoliday,
+  normalizeSaturdayHolidayWeeks
+} from '../../utils/holidayUtils.js';
 
 const getAttendanceTimelineRecords = (payload, depth = 0) => {
   if (Array.isArray(payload)) return payload;
@@ -46,6 +51,7 @@ export const AttendanceView = () => {
   const [attendanceError, setAttendanceError] = useState('');
   const [holidayError, setHolidayError] = useState('');
   const [holidayDates, setHolidayDates] = useState([]);
+  const [saturdayHolidayWeeks, setSaturdayHolidayWeeks] = useState(DEFAULT_SATURDAY_HOLIDAY_WEEKS);
   const [holidaysLoaded, setHolidaysLoaded] = useState(false);
   const [summaryStats, setSummaryStats] = useState({
     totalWorkingHours: 0,
@@ -63,6 +69,7 @@ export const AttendanceView = () => {
 
   const fetchHolidayDates = async () => {
     setHolidayError('');
+    const errors = [];
     try {
       const response = await api.get('/api/holiday/all', { skipCache: true });
       const payload = response.data;
@@ -76,8 +83,31 @@ export const AttendanceView = () => {
       setHolidayDates(expandHolidayDates(holidays.filter((holiday) => holiday && holiday.isDefault !== true)));
     } catch (error) {
       console.error('Failed to fetch holidays for attendance:', error);
-      setHolidayError('Could not verify official holidays. Some holiday dates may still appear.');
+      errors.push('Could not verify official holidays. Some holiday dates may still appear.');
+    }
+
+    try {
+      const settingsResponse = await api.get('/api/office/settings', { skipCache: true });
+      const settingsPayload = settingsResponse.data?.settings ||
+        settingsResponse.data?.data?.settings ||
+        settingsResponse.data?.data ||
+        settingsResponse.data;
+      if (settingsResponse.data?.success === false || !settingsPayload || typeof settingsPayload !== 'object') {
+        throw new Error(settingsResponse.data?.message || 'Office schedule settings have an invalid format.');
+      }
+      setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(settingsPayload?.saturdayHolidayWeeks));
+    } catch (error) {
+      console.error('Failed to fetch Saturday schedule settings for attendance:', error);
+      try {
+        const savedSettings = JSON.parse(localStorage.getItem('kt_office_settings') || '{}');
+        setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(savedSettings?.saturdayHolidayWeeks));
+      } catch (storageError) {
+        console.warn('Could not read cached Saturday schedule:', storageError);
+        setSaturdayHolidayWeeks(DEFAULT_SATURDAY_HOLIDAY_WEEKS);
+      }
+      errors.push("Could not load company Saturday settings; using this browser's saved schedule or the default 2nd and 4th Saturdays.");
     } finally {
+      setHolidayError(errors.join(' '));
       setHolidaysLoaded(true);
     }
   };
@@ -310,7 +340,8 @@ export const AttendanceView = () => {
 
   const isHolidayRecord = (record) => isAttendanceHoliday(
     record.date || record.checkInTime || record.inTime,
-    holidayDates
+    holidayDates,
+    saturdayHolidayWeeks
   );
   const hasNoAttendance = (record) => {
     const status = String(record.status || '').toLowerCase().replace(/[-_]/g, ' ').trim();

@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LoadingScreen, TableSkeleton } from '../../components/common/Loader.jsx';
-import { Loader2, Calendar, Trash2, XCircle, Edit3 } from 'lucide-react';
+import { Loader2, Calendar, Trash2, XCircle, Edit3, Save } from 'lucide-react';
 import { useConfirm } from '../../components/common/ConfirmDialog';
-import { invalidateCache } from '../../api/axios.js';
-import { expandHolidayDates } from '../../utils/holidayUtils.js';
+import api, { invalidateCache } from '../../api/axios.js';
+import {
+  DEFAULT_SATURDAY_HOLIDAY_WEEKS,
+  expandHolidayDates,
+  normalizeSaturdayHolidayWeeks
+} from '../../utils/holidayUtils.js';
 import { BASE_URL } from '../../api/config';
 
 const API_BASE = `${BASE_URL}/api/holiday`;
@@ -79,6 +83,13 @@ export default function Holidays() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [view, setView] = useState('calendar');
   const [showModal, setShowModal] = useState(false);
+  const [officeSettings, setOfficeSettings] = useState({});
+  const [saturdayHolidayWeeks, setSaturdayHolidayWeeks] = useState(DEFAULT_SATURDAY_HOLIDAY_WEEKS);
+  const [scheduleLoading, setScheduleLoading] = useState(true);
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState({ type: '', message: '' });
+  const [deleteError, setDeleteError] = useState('');
+  const [deletingHolidayId, setDeletingHolidayId] = useState('');
   const titleInputRef = useRef(null);
 
   const fetchHolidays = async () => {
@@ -127,6 +138,7 @@ export default function Holidays() {
       const realHolidays = holidaysData.filter((holiday) => {
         if (!holiday) return false;
         if (holiday.isDefault === true) return false;
+        if (!(holiday._id || holiday.id)) return false;
         const name = (holiday.holidayName || holiday.name || holiday.title || '').trim();
         return Boolean(name && (holiday.holidayDate || holiday.date || holiday.startDate));
       });
@@ -175,6 +187,110 @@ export default function Holidays() {
   useEffect(() => {
     fetchHolidays();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSaturdaySchedule = async () => {
+      let storedSettings = {};
+      try {
+        const parsedSettings = JSON.parse(localStorage.getItem('kt_office_settings') || '{}');
+        if (parsedSettings && typeof parsedSettings === 'object' && !Array.isArray(parsedSettings)) {
+          storedSettings = parsedSettings;
+        }
+      } catch (storageError) {
+        console.warn('Could not read locally cached office settings:', storageError);
+      }
+
+      try {
+        const response = await api.get('/api/office/settings', { skipCache: true });
+        const payload = response.data?.settings ||
+          response.data?.data?.settings ||
+          response.data?.data ||
+          response.data;
+        if (response.data?.success === false || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new Error(response.data?.message || 'Office schedule settings have an invalid format.');
+        }
+
+        const settings = { ...storedSettings, ...payload };
+        settings.weekendDays = (Array.isArray(settings.weekendDays) ? settings.weekendDays : ['Sunday'])
+          .filter((day) => String(day).toLowerCase() !== 'saturday');
+        if (!active) return;
+        setOfficeSettings(settings);
+        setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(settings.saturdayHolidayWeeks));
+        localStorage.setItem('kt_office_settings', JSON.stringify(settings));
+        setScheduleMessage({ type: '', message: '' });
+      } catch (loadError) {
+        console.error('Failed to load shared Saturday holiday schedule:', loadError);
+        if (active) {
+          setOfficeSettings(storedSettings);
+          setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(storedSettings.saturdayHolidayWeeks));
+          setScheduleMessage({
+            type: 'warning',
+            message: "Company schedule could not be loaded from the server. Showing this browser's saved schedule, or the default 2nd and 4th Saturdays."
+          });
+        }
+      } finally {
+        if (active) setScheduleLoading(false);
+      }
+    };
+
+    loadSaturdaySchedule();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveSaturdaySchedule = async () => {
+    const selectedWeeks = normalizeSaturdayHolidayWeeks(saturdayHolidayWeeks);
+    const nextSettings = {
+      ...officeSettings,
+      weekendDays: (Array.isArray(officeSettings.weekendDays) ? officeSettings.weekendDays : ['Sunday'])
+        .filter((day) => String(day).toLowerCase() !== 'saturday'),
+      saturdayHolidayWeeks: selectedWeeks
+    };
+    setScheduleSaving(true);
+    setScheduleMessage({ type: '', message: '' });
+
+    try {
+      localStorage.setItem('kt_office_settings', JSON.stringify(nextSettings));
+      setOfficeSettings(nextSettings);
+      setSaturdayHolidayWeeks(selectedWeeks);
+    } catch (saveError) {
+      console.error('Failed to save Saturday schedule in this browser:', saveError);
+      setScheduleMessage({
+        type: 'error',
+        message: 'Could not save the Saturday schedule in this browser.'
+      });
+      setScheduleSaving(false);
+      return;
+    }
+
+    try {
+      const response = await api.post('/api/office/settings', nextSettings);
+      if (response.data?.success === false || response.data?.error === true) {
+        throw new Error(response.data.message || 'The company schedule was not saved.');
+      }
+
+      setScheduleMessage({ type: 'success', message: 'Saturday holiday schedule saved for the company.' });
+    } catch (saveError) {
+      console.error('Company-wide Saturday schedule save failed:', saveError);
+      setScheduleMessage({
+        type: 'warning',
+        message: `Saved on this browser only. Company-wide saving failed: ${saveError.message || 'settings API unavailable'}.`
+      });
+    } finally {
+      setScheduleSaving(false);
+    }
+  };
+
+  const toggleSaturdayHolidayWeek = (week) => {
+    setSaturdayHolidayWeeks((currentWeeks) => normalizeSaturdayHolidayWeeks(
+      currentWeeks.includes(week)
+        ? currentWeeks.filter((currentWeek) => currentWeek !== week)
+        : [...currentWeeks, week]
+    ));
+    setScheduleMessage({ type: '', message: '' });
+  };
 
   const resetForm = (shouldClose = true) => {
     setEditingId(null);
@@ -356,9 +472,16 @@ export default function Holidays() {
 
   const handleDelete = async (id) => {
     const holidayToDelete = holidays.find((holiday) => holiday.id === id || holiday.dbId === id);
-    if (!holidayToDelete) return;
+    if (!holidayToDelete) {
+      setDeleteError('Could not find the selected holiday. Refresh the calendar and try again.');
+      return;
+    }
 
-    const targetDbId = holidayToDelete.dbId || holidayToDelete.id;
+    const targetDbId = holidayToDelete.dbId;
+    if (!targetDbId) {
+      setDeleteError('This holiday is missing its server ID and cannot be deleted.');
+      return;
+    }
 
     const confirmed = await confirm({
       title: 'Delete holiday?',
@@ -368,16 +491,18 @@ export default function Holidays() {
     if (!confirmed) return;
 
     setError('');
+    setDeleteError('');
+    setDeletingHolidayId(String(targetDbId));
 
     try {
-      const response = await fetch(`${API_BASE}/delete/${targetDbId}`, {
+      const response = await fetch(`${API_BASE}/delete/${encodeURIComponent(targetDbId)}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
+      const data = await response.json().catch(() => ({}));
 
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.message || 'Unable to delete holiday');
+      if (!response.ok || data.success === false || data.error === true || data.status === 'error') {
+        throw new Error(data.message || `Unable to delete holiday (HTTP ${response.status}).`);
       }
 
       invalidateCache(/holiday/);
@@ -385,7 +510,9 @@ export default function Holidays() {
       if (editingId === id) resetForm();
     } catch (deleteError) {
       console.error('Holiday delete failed', deleteError);
-      setError(deleteError.message || 'Unable to delete holiday. Please try again.');
+      setDeleteError(deleteError.message || 'Unable to delete holiday. Please try again.');
+    } finally {
+      setDeletingHolidayId('');
     }
   };
 
@@ -421,6 +548,14 @@ export default function Holidays() {
   const isSunday = (d) => {
     return d.getDay() === 0;
   };
+  const isScheduledSaturdayHoliday = (d) => (
+    d.getDay() === 6 && saturdayHolidayWeeks.includes(Math.ceil(d.getDate() / 7))
+  );
+  const getSaturdayHolidayTitle = (d) => {
+    const week = Math.ceil(d.getDate() / 7);
+    const suffix = week === 1 ? 'st' : week === 2 ? 'nd' : week === 3 ? 'rd' : 'th';
+    return `${week}${suffix} Saturday`;
+  };
 
   const renderCalendar = () => {
     const year = currentMonth.getFullYear();
@@ -442,8 +577,10 @@ export default function Holidays() {
         dateStr,
         isCurrentMonth: false,
         isToday: dateStr === todayStr,
-        hasHoliday: isHoliday(dateStr),
-        holidayTitle: getHolidayTitle(dateStr),
+        hasHoliday: isHoliday(dateStr) || isScheduledSaturdayHoliday(d),
+        hasDatabaseHoliday: isHoliday(dateStr),
+        isScheduledSaturdayHoliday: isScheduledSaturdayHoliday(d),
+        holidayTitle: getHolidayTitle(dateStr) || (isScheduledSaturdayHoliday(d) ? getSaturdayHolidayTitle(d) : ''),
         isSunday: isSunday(d),
         isSaturday: d.getDay() === 6,
         dateObj: d,
@@ -458,8 +595,10 @@ export default function Holidays() {
         dateStr,
         isCurrentMonth: true,
         isToday: dateStr === todayStr,
-        hasHoliday: isHoliday(dateStr),
-        holidayTitle: getHolidayTitle(dateStr),
+        hasHoliday: isHoliday(dateStr) || isScheduledSaturdayHoliday(d),
+        hasDatabaseHoliday: isHoliday(dateStr),
+        isScheduledSaturdayHoliday: isScheduledSaturdayHoliday(d),
+        holidayTitle: getHolidayTitle(dateStr) || (isScheduledSaturdayHoliday(d) ? getSaturdayHolidayTitle(d) : ''),
         isSunday: isSunday(d),
         isSaturday: d.getDay() === 6,
         dateObj: d,
@@ -475,8 +614,10 @@ export default function Holidays() {
         dateStr,
         isCurrentMonth: false,
         isToday: dateStr === todayStr,
-        hasHoliday: isHoliday(dateStr),
-        holidayTitle: getHolidayTitle(dateStr),
+        hasHoliday: isHoliday(dateStr) || isScheduledSaturdayHoliday(d),
+        hasDatabaseHoliday: isHoliday(dateStr),
+        isScheduledSaturdayHoliday: isScheduledSaturdayHoliday(d),
+        holidayTitle: getHolidayTitle(dateStr) || (isScheduledSaturdayHoliday(d) ? getSaturdayHolidayTitle(d) : ''),
         isSunday: isSunday(d),
         isSaturday: d.getDay() === 6,
         dateObj: d,
@@ -492,6 +633,9 @@ export default function Holidays() {
       const [hYear, hMonth] = holiday.date.split('-').map(Number);
       return hYear === year && hMonth === month + 1;
     }).length;
+    const scheduledSaturdayDates = days
+      .filter((day) => day.isCurrentMonth && day.isScheduledSaturdayHoliday)
+      .filter((day) => !day.hasDatabaseHoliday).length;
 
     return (
       <div className="bg-white border border-slate-200/80 rounded-xl shadow-xs overflow-hidden">
@@ -593,7 +737,7 @@ export default function Holidays() {
                     )}
                   </div>
 
-                  {/* Holiday Title (Only show if present in backend DB) */}
+                  {/* Show named holidays and configured Saturday holidays. */}
                   {day.hasHoliday && day.holidayTitle && (
                     <div className="mt-1">
                       <div
@@ -608,17 +752,18 @@ export default function Holidays() {
                   )}
                 </div>
 
-                {day.hasHoliday && day.isCurrentMonth && (
+                {day.hasDatabaseHoliday && day.isCurrentMonth && (
                   <button
                     type="button"
                     aria-label={`Delete ${day.holidayTitle} holiday on ${day.dateStr}`}
                     title={`Delete "${day.holidayTitle}"`}
+                    disabled={Boolean(deletingHolidayId)}
                     onClick={(event) => {
                       event.stopPropagation();
                       const holiday = holidays.find(item => item.date === day.dateStr);
-                      if (holiday) handleDelete(holiday.dbId || holiday.id);
+                      if (holiday) handleDelete(holiday.dbId);
                     }}
-                    className="self-end inline-flex h-5 w-5 items-center justify-center rounded-md bg-white/90 border border-rose-200 text-rose-600 hover:bg-rose-50 shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-500 cursor-pointer mt-1"
+                    className="self-end inline-flex h-5 w-5 items-center justify-center rounded-md bg-white/90 border border-rose-200 text-rose-600 hover:bg-rose-50 shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-500 cursor-pointer mt-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Trash2 size={11} />
                   </button>
@@ -638,7 +783,7 @@ export default function Holidays() {
             <span className="text-[10px] sm:text-xs font-medium text-slate-600">Today</span>
           </div>
           <div className="ml-auto text-[10px] sm:text-xs font-semibold text-slate-700">
-            {holidayCount} holiday{holidayCount === 1 ? '' : 's'}
+            {holidayCount + scheduledSaturdayDates} holiday{holidayCount + scheduledSaturdayDates === 1 ? '' : 's'}
           </div>
         </div>
       </div>
@@ -698,6 +843,65 @@ export default function Holidays() {
           </button>
         </div>
       </div>
+
+      {deleteError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{deleteError}</span>
+          <button type="button" onClick={() => setDeleteError('')} aria-label="Dismiss delete error">
+            <XCircle size={16} />
+          </button>
+        </div>
+      )}
+
+      <section className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Saturday Holiday Schedule</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Choose which Saturdays are company holidays. By default, the 2nd and 4th Saturdays are off.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveSaturdaySchedule}
+            disabled={scheduleLoading || scheduleSaving}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#034665] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#045d86] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {scheduleSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            {scheduleSaving ? 'Saving...' : 'Save Schedule'}
+          </button>
+        </div>
+
+        <fieldset disabled={scheduleLoading || scheduleSaving} className="mt-4 flex flex-wrap gap-3">
+          {[1, 2, 3, 4, 5].map((week) => (
+            <label key={week} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={saturdayHolidayWeeks.includes(week)}
+                onChange={() => toggleSaturdayHolidayWeek(week)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              {week === 1 ? '1st' : week === 2 ? '2nd' : week === 3 ? '3rd' : `${week}th`} Saturday
+            </label>
+          ))}
+          {scheduleLoading && <span className="text-xs text-slate-500">Loading saved schedule...</span>}
+        </fieldset>
+
+        {scheduleMessage.message && (
+          <p
+            role={scheduleMessage.type === 'error' ? 'alert' : 'status'}
+            className={`mt-3 text-xs ${
+              scheduleMessage.type === 'error'
+                ? 'text-rose-700'
+                : scheduleMessage.type === 'warning'
+                  ? 'text-amber-700'
+                  : 'text-emerald-700'
+            }`}
+          >
+            {scheduleMessage.message}
+          </p>
+        )}
+      </section>
 
       <div>
         <div className="w-full">
@@ -765,7 +969,8 @@ export default function Holidays() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDelete(holiday.id)}
+                                  onClick={() => handleDelete(holiday.dbId)}
+                                  disabled={Boolean(deletingHolidayId)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   title="Delete holiday"
                                 >
