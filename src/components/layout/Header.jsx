@@ -1925,14 +1925,14 @@ export const Header = ({ onSignOut }) => {
                     </div>
                   ) : (
                     announcements.map((announcement, index) => (
-                      <div key={announcement._id || index} className="p-3 rounded-lg bg-slate-50/60 border border-slate-100">
-                        <div className="flex items-start justify-between gap-3">
-                          <h4 className="text-xs font-semibold text-slate-900">{announcement.title}</h4>
+                      <div key={announcement._id || index} className="min-w-0 p-3 rounded-lg bg-slate-50/60 border border-slate-100">
+                        <div className="flex min-w-0 items-start justify-between gap-3">
+                          <h4 className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-xs font-semibold text-slate-900">{announcement.title}</h4>
                           <span className="text-[10px] text-slate-400 shrink-0">
                             {formatNotificationDate(announcement.createdAt)}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-600 mt-1">{announcement.message}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs text-slate-600">{announcement.message}</p>
                         {isAdmin && (
                           <div className="mt-2.5 flex items-center justify-end gap-2 border-t border-slate-200/60 pt-1.5">
                             <button
