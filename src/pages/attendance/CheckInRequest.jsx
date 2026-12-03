@@ -21,7 +21,11 @@ import {
 } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
-import { classifyCheckInTime, validateAttendanceRules } from "../../utils/attendanceRules";
+import {
+  classifyCheckInTimeWithDefaults,
+  DEFAULT_ATTENDANCE_RULES,
+  validateAttendanceRules,
+} from "../../utils/attendanceRules";
 import { saveAttendanceRules } from "../../services/attendanceRulesService";
 import { useAttendanceRules } from "../../hooks/useAttendanceRules";
 import { useApp } from "../../context/AppContext";
@@ -345,8 +349,8 @@ const formatCheckInTime = (value) => {
   });
 };
 
-const getCheckInTimeBadge = (time, isLate, attendanceRules) => {
-  const classification = classifyCheckInTime(time, attendanceRules);
+const getCheckInTimeBadge = (time, attendanceRules) => {
+  const classification = classifyCheckInTimeWithDefaults(time, attendanceRules);
 
   if (classification === "absent") {
     return {
@@ -362,13 +366,13 @@ const getCheckInTimeBadge = (time, isLate, attendanceRules) => {
     };
   }
 
-  return classification === "late" || (classification === null && isLate)
+  return classification === "late"
     ? { label: "Late", className: "bg-amber-50 text-amber-700 border-amber-200" }
     : null;
 };
 
-const renderCheckInTimeBadge = (time, isLate, attendanceRules) => {
-  const badge = getCheckInTimeBadge(time, isLate, attendanceRules);
+const renderCheckInTimeBadge = (time, attendanceRules) => {
+  const badge = getCheckInTimeBadge(time, attendanceRules);
   if (!badge) return null;
 
   return (
@@ -739,16 +743,9 @@ const mapRequest = (item, index) => {
 
 export default function CheckInRequest() {
   const { user: contextUser, userRole } = useApp();
-  const { attendanceRules, refreshAttendanceRules } = useAttendanceRules();
+  const { attendanceRules, attendanceRulesError, refreshAttendanceRules } = useAttendanceRules();
   const [showAttendanceRules, setShowAttendanceRules] = useState(false);
-  const [attendanceRulesDraft, setAttendanceRulesDraft] = useState({
-    officeStartTime: "",
-    presentUntil: "",
-    lateFrom: "",
-    halfDayFrom: "",
-    absentFrom: "",
-    noCheckInAbsentTime: "",
-  });
+  const [attendanceRulesDraft, setAttendanceRulesDraft] = useState(DEFAULT_ATTENDANCE_RULES);
   const [savingAttendanceRules, setSavingAttendanceRules] = useState(false);
   const [attendanceRulesFormError, setAttendanceRulesFormError] = useState("");
   const [attendanceRulesSaveMessage, setAttendanceRulesSaveMessage] = useState("");
@@ -760,14 +757,7 @@ export default function CheckInRequest() {
     contextUser?.role === 'team lead';
 
   const openAttendanceRules = () => {
-    setAttendanceRulesDraft(attendanceRules || {
-      officeStartTime: "",
-      presentUntil: "",
-      lateFrom: "",
-      halfDayFrom: "",
-      absentFrom: "",
-      noCheckInAbsentTime: "",
-    });
+    setAttendanceRulesDraft(attendanceRules || DEFAULT_ATTENDANCE_RULES);
     setAttendanceRulesFormError("");
     setAttendanceRulesSaveMessage("");
     setShowAttendanceRules(true);
@@ -1732,9 +1722,14 @@ export default function CheckInRequest() {
                 {attendanceRulesSaveMessage}
               </div>
             )}
+            {attendanceRulesError && (
+              <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                {attendanceRulesError} Default attendance cutoffs are being used until saved rules load.
+              </div>
+            )}
             {attendanceRulesSaveMessage === "" && !attendanceRules && (
               <p className="text-[11px] text-slate-500">
-                Saved rules are not available yet. Enter all six times and save to load them from the server.
+                Default cutoffs are active until saved rules load. Adjust the times below and save to apply your settings.
               </p>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1975,7 +1970,7 @@ export default function CheckInRequest() {
                     <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap font-normal">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-slate-800">{req.requestedTime}</span>
-                        {renderCheckInTimeBadge(req.requestedTime, req.isLate, attendanceRules)}
+                        {renderCheckInTimeBadge(req.requestedTime, attendanceRules)}
                       </div>
                     </td>
 

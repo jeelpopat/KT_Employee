@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   classifyCheckInTime,
+  classifyCheckInTimeWithDefaults,
   normalizeAttendanceRules,
   validateAttendanceRules,
 } from "../src/utils/attendanceRules.js";
@@ -26,6 +27,14 @@ assert.equal(classifyCheckInTime("10:10", rules), "present");
 assert.equal(classifyCheckInTime("10:11 AM", rules), "late");
 assert.equal(classifyCheckInTime("11:00", rules), "half_day");
 assert.equal(classifyCheckInTime("12:00", rules), "absent");
+assert.equal(classifyCheckInTimeWithDefaults("10:10 AM", null), "present");
+assert.equal(classifyCheckInTimeWithDefaults("10:11 AM", null), "late");
+assert.equal(classifyCheckInTimeWithDefaults("10:30 AM", null), "half_day");
+assert.equal(
+  classifyCheckInTimeWithDefaults("10:32 AM", rules),
+  "late",
+  "Saved cutoffs take precedence over default cutoffs."
+);
 assert.equal(
   validateAttendanceRules({ ...rules, lateFrom: "10:12" }).length > 0,
   true,

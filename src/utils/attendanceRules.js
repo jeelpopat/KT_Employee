@@ -1,5 +1,14 @@
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+export const DEFAULT_ATTENDANCE_RULES = {
+  officeStartTime: "10:00",
+  presentUntil: "10:10",
+  lateFrom: "10:11",
+  halfDayFrom: "10:30",
+  absentFrom: "15:00",
+  noCheckInAbsentTime: "15:00",
+};
+
 const minutesFromTime = (value) => {
   const time = String(value || "").trim();
   const match = TIME_PATTERN.exec(time);
@@ -93,3 +102,7 @@ export const classifyCheckInTime = (time, rules) => {
   if (checkInMinutes >= halfDayFrom && checkInMinutes < absentFrom) return "half_day";
   return "absent";
 };
+
+export const classifyCheckInTimeWithDefaults = (time, rules) =>
+  classifyCheckInTime(time, rules) ??
+  classifyCheckInTime(time, DEFAULT_ATTENDANCE_RULES);
