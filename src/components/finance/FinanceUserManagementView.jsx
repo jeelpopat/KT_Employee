@@ -222,7 +222,7 @@ export const FinanceUserManagementView = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-violet-50 text-violet-700"><Users className="h-6 w-6" /></div>
-          <div><p className="text-xs font-medium text-slate-500">Finance / Organization &amp; Setup</p><h1 className="mt-0.5 text-2xl font-bold tracking-tight text-slate-900">User Management</h1><p className="mt-1 text-sm text-slate-500">Invite users and manage their company access, roles, and branches.</p></div>
+          <div>{/* <p className="text-xs font-medium text-slate-500">Finance / Organization &amp; Setup</p> */}<h1 className="mt-0.5 text-2xl font-bold tracking-tight text-slate-900">User Management</h1>{/* <p className="mt-1 text-sm text-slate-500">Invite users and manage their company access, roles, and branches.</p> */}</div>
         </div>
         <Button leftIcon={MailPlus} onClick={openInviteForm} isDisabled={!companyId}>Invite user</Button>
       </div>

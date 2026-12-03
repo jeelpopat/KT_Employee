@@ -525,7 +525,7 @@ export const LendingManagementView = () => {
           <div>
             <p className="text-[11px] font-semibold tracking-wide text-cyan-100">FINANCE · LENDING</p>
             <h1 className="mt-1.5 text-xl font-bold tracking-tight sm:text-2xl">Lending</h1>
-            <p className="mt-1 max-w-xl text-xs leading-5 text-cyan-50/90 sm:text-sm">Manage loans given to customers, track repayments and monitor outstanding principal.</p>
+            {/* <p className="mt-1 max-w-xl text-xs leading-5 text-cyan-50/90 sm:text-sm">Manage loans given to customers, track repayments and monitor outstanding principal.</p> */}
             <p className="mt-3 inline-flex rounded-full border border-white/20 bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">{branchId === ALL_BRANCHES ? 'All branches · consolidated' : (branchNames.get(branchId) || 'Selected branch')}</p>
           </div>
           <div className="relative z-10 flex flex-wrap gap-2">

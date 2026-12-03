@@ -18,22 +18,22 @@ const REPORTS = {
   '/finance/reports/profit-loss': {
     type: 'profit-loss',
     title: 'Profit & Loss',
-    description: 'Review income, expenses, and net profit for the selected period.',
+    description: '',
   },
   '/finance/reports/balance-sheet': {
     type: 'balance-sheet',
     title: 'Balance Sheet',
-    description: 'Review assets, liabilities, and equity as of the selected date.',
+    description: '',
   },
   '/finance/reports/trial-balance': {
     type: 'trial-balance',
     title: 'Trial Balance',
-    description: 'Compare debit and credit balances across your accounts.',
+    description: '',
   },
   '/finance/reports/gst-report': {
     type: 'gst',
     title: 'GST Report',
-    description: 'Review output tax, input tax, and net GST payable.',
+    description: '',
   },
 };
 

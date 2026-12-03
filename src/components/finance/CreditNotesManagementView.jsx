@@ -450,7 +450,7 @@ export const CreditNotesManagementView = () => {
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cyan-100 text-cyan-700"><FileMinus className="h-7 w-7" /></div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Credit Notes</h1>
-            <p className="mt-1 text-sm text-slate-500">Record sales returns, discounts, and customer adjustments.</p>
+            {/* <p className="mt-1 text-sm text-slate-500">Record sales returns, discounts, and customer adjustments.</p> */}
           </div>
         </div>
         <div className="flex items-center gap-2">

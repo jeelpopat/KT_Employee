@@ -429,14 +429,14 @@ export const IncomeManagementView = () => {
           <div>
             <p className="text-[11px] font-semibold tracking-wide text-cyan-100">FINANCE · REVENUE</p>
             <h1 className="mt-1.5 text-xl font-bold tracking-tight sm:text-2xl">Income</h1>
-            <p className="mt-1 max-w-xl text-xs leading-5 text-cyan-50/90 sm:text-sm">Record and review income received across your business.</p>
+            {/* <p className="mt-1 max-w-xl text-xs leading-5 text-cyan-50/90 sm:text-sm">Record and review income received across your business.</p> */}
             <p className="mt-3 inline-flex rounded-full border border-white/20 bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
               {branchId === ALL_BRANCHES ? 'All branches · consolidated' : (branchNames.get(branchId) || 'Selected branch')}
             </p>
           </div>
           <div className="relative z-10 flex flex-wrap gap-2">
             <Button variant="outline" leftIcon={RefreshCw} onClick={() => { setIsLoadingIncomes(true); setIsLoadingSetup(Boolean(formBranchId)); setReloadKey((value) => value + 1); }} isDisabled={!activeCompanyId} className="border-white/25 bg-white/15 text-white hover:bg-white/20">Refresh</Button>
-            <Button leftIcon={Download} onClick={exportCsv} isLoading={isExporting} isDisabled={!visibleIncomes.length} className="bg-white text-[#034665] shadow-md hover:bg-cyan-50">Export</Button>
+            <Button variant="outline" leftIcon={Download} onClick={exportCsv} isLoading={isExporting} isDisabled={!visibleIncomes.length} className="border-white/30 bg-white text-[#034665] shadow-md hover:bg-cyan-50 disabled:opacity-100">Export</Button>
             {canManageIncome && <Button leftIcon={Plus} onClick={openForm} isDisabled={!activeCompanyId || isLoadingBranches} className="bg-cyan-300 text-[#034665] hover:bg-cyan-200">Record income</Button>}
           </div>
         </div>

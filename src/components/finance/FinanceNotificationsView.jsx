@@ -245,9 +245,9 @@ export default function FinanceNotificationsView() {
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-indigo-200">Finance workspace</p>
               <h1 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">Notifications</h1>
-              <p className="mt-1 max-w-xl text-xs leading-5 text-slate-300 sm:text-sm">
+              {/* <p className="mt-1 max-w-xl text-xs leading-5 text-slate-300 sm:text-sm">
                 Announcements, system updates, and approval requests in one place.
-              </p>
+              </p> */}
             </div>
           </div>
           <div className="flex gap-2">

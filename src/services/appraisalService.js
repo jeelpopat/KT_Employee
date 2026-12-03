@@ -1,0 +1,37 @@
+import api from '../api/axios.js';
+
+const ok = (response) => response?.data?.data ?? response?.data ?? {};
+
+export const getAppraisalErrorMessage = (error) => {
+  const status = error?.response?.status;
+  if (!error?.response) return 'Backend unavailable or network/CORS failure. Check the API URL and server connectivity.';
+  if (status === 401) return 'Session expired or authentication is invalid.';
+  if (status === 403) return 'You do not have permission to perform this appraisal action.';
+  if (status === 404) return 'The requested appraisal resource was not found.';
+  if (status === 409) return error?.response?.data?.message || 'This record changed in another session. Refresh and try again.';
+  if (status === 422) return error?.response?.data?.message || 'The submitted appraisal data failed backend validation.';
+  if (status >= 500) return 'The appraisal service is currently unavailable. Please try again later.';
+  return error?.response?.data?.message || error?.message || 'Could not complete the appraisal request.';
+};
+
+export const appraisalApi = {
+  dashboard: async () => ok(await api.get('/api/appraisals/dashboard', { ttl: 0 })),
+  listCycles: async (params = {}) => ok(await api.get('/api/appraisals/cycles', { params, ttl: 0 })),
+  getCycle: async (id) => ok(await api.get(`/api/appraisals/cycles/${id}`, { ttl: 0 })),
+  createCycle: (payload) => api.post('/api/appraisals/cycles', payload),
+  updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${id}`, payload),
+  activateCycle: (id) => api.post(`/api/appraisals/cycles/${id}/activate`),
+  closeCycle: (id) => api.post(`/api/appraisals/cycles/${id}/close`),
+  archiveCycle: (id) => api.post(`/api/appraisals/cycles/${id}/archive`),
+  cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${id}/cancel`, payload),
+  listRecords: async (params = {}) => ok(await api.get('/api/appraisals/records', { params, ttl: 0 })),
+  getRecord: async (id) => ok(await api.get(`/api/appraisals/records/${id}`, { ttl: 0 })),
+  saveSelfAssessment: (id, payload) => api.post(`/api/appraisals/records/${id}/self-assessment`, payload),
+  teamLeadReview: (id, payload) => api.post(`/api/appraisals/records/${id}/team-lead-review`, payload),
+  hrReview: (id, payload) => api.post(`/api/appraisals/records/${id}/hr-review`, payload),
+  adminDecision: (id, payload) => api.post(`/api/appraisals/records/${id}/admin-decision`, payload),
+  publish: (id) => api.post(`/api/appraisals/records/${id}/publish`),
+  acknowledge: (id, payload = {}) => api.post(`/api/appraisals/records/${id}/acknowledge`, payload),
+  history: async (employeeId, params = {}) => ok(await api.get(`/api/appraisals/history/${employeeId}`, { params, ttl: 0 })),
+  reports: async (params = {}) => ok(await api.get('/api/appraisals/reports', { params, ttl: 0 })),
+};

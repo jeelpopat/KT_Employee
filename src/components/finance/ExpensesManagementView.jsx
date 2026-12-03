@@ -549,7 +549,7 @@ export const ExpensesManagementView = () => {
     <section className="mx-auto max-w-[1480px] space-y-4 pb-8">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><span className="font-medium text-slate-600">Expense &amp; Payroll</span><span aria-hidden="true">›</span><span className="font-semibold text-slate-800">Expenses</span></div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cyan-100 text-cyan-700"><Coins className="h-7 w-7" /></div><div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Expenses</h1><p className="mt-1 text-sm text-slate-500">Record operating expenses and post their accounting entries.</p></div></div>
+        <div className="flex items-center gap-3"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cyan-100 text-cyan-700"><Coins className="h-7 w-7" /></div><div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Expenses</h1></div></div>
         <div className="flex items-center gap-2"><Button variant="outline" leftIcon={RotateCw} onClick={refreshExpenses} isDisabled={!companyId}>Refresh</Button><Button variant="outline" leftIcon={Landmark} onClick={openLedger} isDisabled={!paymentAccounts.length || isLoadingSetup}>Bank Ledger</Button><Button leftIcon={Plus} onClick={openCreateForm} className="bg-cyan-700 hover:bg-cyan-800 focus:ring-cyan-500/30" isDisabled={!companyId || !branchId || !financialYears.length || !paymentAccounts.length || isLoadingSetup}>Record Expense</Button></div>
       </div>
 

@@ -481,7 +481,7 @@ export const CustomerPaymentsManagementView = () => {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cyan-100 text-cyan-700"><Banknote className="h-7 w-7" /></div>
-          <div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Customer Payments</h1><p className="mt-1 text-sm text-slate-500">Record receipts against outstanding sales invoices.</p></div>
+          <div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Customer Payments</h1></div>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" leftIcon={RotateCw} onClick={refreshPayments} isDisabled={!companyId}>Refresh</Button>

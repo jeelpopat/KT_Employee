@@ -383,9 +383,9 @@ export const SuppliersManagementView = () => {
               Masters
             </span>
             <h1 className="mt-2 text-xl font-bold tracking-tight text-white sm:text-2xl">Suppliers</h1>
-            <p className="mt-1 max-w-xl text-xs text-cyan-100/90 sm:text-sm">
+            {/* <p className="mt-1 max-w-xl text-xs text-cyan-100/90 sm:text-sm">
               Manage supplier contacts, tax details and payable accounts.
-            </p>
+            </p> */}
             <div className="mt-3 flex flex-wrap gap-2">
               <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white">
                 <Building2 size={14} className="text-cyan-200" />{companyLabel}

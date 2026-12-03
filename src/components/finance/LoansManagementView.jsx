@@ -503,7 +503,7 @@ export const LoansManagementView = () => {
     <section className="mx-auto max-w-[1480px] space-y-4 pb-8">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><span className="font-medium text-slate-600">Accounting</span><span aria-hidden="true">›</span><span className="font-semibold text-slate-800">Borrowings</span></div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700"><Landmark className="h-7 w-7" /></div><div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Borrowings</h1><p className="mt-1 text-sm text-slate-500">Track lenders, interest, principal balances, and repayments.</p></div></div>
+        <div className="flex items-center gap-3"><div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700"><Landmark className="h-7 w-7" /></div><div><h1 className="text-2xl font-bold tracking-tight text-slate-900">Borrowings</h1></div></div>
         <div className="flex items-center gap-2"><Button variant="outline" leftIcon={RotateCw} onClick={refreshLoans} isDisabled={!companyId}>Refresh</Button><Button onClick={openCreate} leftIcon={Plus} className="bg-indigo-700 hover:bg-indigo-800 focus:ring-indigo-500/30" isDisabled={!companyId || !branchId || branchId === 'all' || !financialYears.length || !bankAccounts.length || isLoadingSetup}>Register Loan</Button></div>
       </div>
 

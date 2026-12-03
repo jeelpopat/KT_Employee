@@ -528,7 +528,7 @@ export const DebitNotesManagementView = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Debit Notes</h1>
-            <p className="mt-1 text-sm text-slate-500">Record supplier returns, discounts and purchase adjustments.</p>
+            {/* <p className="mt-1 text-sm text-slate-500">Record supplier returns, discounts and purchase adjustments.</p> */}
           </div>
         </div>
         <div className="flex items-center gap-2">

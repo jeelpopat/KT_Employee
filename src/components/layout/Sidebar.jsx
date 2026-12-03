@@ -492,6 +492,19 @@ export const Sidebar = ({ onSignOut }) => {
       ]
     },
     {
+      title: "APPRAISAL MANAGEMENT",
+      items: [
+        { tab: 'appraisal-dashboard', label: 'Appraisal Dashboard', icon: PerformanceIcon },
+        { tab: 'appraisal-cycles', label: 'Appraisal Cycles', icon: CalendarDays },
+        { tab: 'appraisal-records', label: 'Employee Appraisals', icon: EmployeeIcon },
+        { tab: 'appraisal-final', label: 'Final Approval', icon: CheckInsIcon },
+        { tab: 'appraisal-increments', label: 'Increment & Promotion', icon: SalaryIcon },
+        { tab: 'appraisal-history', label: 'Appraisal History', icon: AttendanceLogsIcon },
+        { tab: 'appraisal-reports', label: 'Reports & Analytics', icon: PerformanceIcon },
+        { tab: 'appraisal-audit', label: 'Audit History', icon: AuditLogsIcon },
+      ]
+    },
+    {
       title: "USER GUIDE & HELP",
       items: [
         { tab: 'user-guide', label: 'How to Use CRM', icon: CircleHelp }
@@ -562,6 +575,19 @@ export const Sidebar = ({ onSignOut }) => {
       ]
     },
     {
+      title: "APPRAISAL MANAGEMENT",
+      items: [
+        { tab: 'appraisal-dashboard', label: 'Appraisal Dashboard', icon: PerformanceIcon },
+        { tab: 'appraisal-cycles', label: 'Appraisal Cycles', icon: CalendarDays },
+        { tab: 'appraisal-records', label: 'Employee Appraisals', icon: EmployeeIcon },
+        { tab: 'appraisal-hr', label: 'HR Review', icon: CheckInsIcon },
+        { tab: 'appraisal-increments', label: 'Increment & Promotion', icon: SalaryIcon },
+        { tab: 'appraisal-history', label: 'Appraisal History', icon: AttendanceLogsIcon },
+        { tab: 'appraisal-reports', label: 'Reports & Analytics', icon: PerformanceIcon },
+        { tab: 'appraisal-audit', label: 'Audit History', icon: AuditLogsIcon },
+      ]
+    },
+    {
       title: "USER GUIDE & HELP",
       items: [
         { tab: 'user-guide', label: 'How to Use CRM', icon: CircleHelp }
@@ -617,6 +643,15 @@ export const Sidebar = ({ onSignOut }) => {
       ]
     },
     {
+      title: "APPRAISAL MANAGEMENT",
+      items: [
+        { tab: 'appraisal-dashboard', label: 'Appraisal Dashboard', icon: PerformanceIcon },
+        { tab: 'appraisal-team', label: 'Team Appraisals', icon: TeamMembersIcon },
+        { tab: 'appraisal-pending', label: 'Pending Reviews', icon: CheckInsIcon },
+        { tab: 'appraisal-history', label: 'Review History', icon: AttendanceLogsIcon },
+      ]
+    },
+    {
       title: "USER GUIDE & HELP",
       items: [
         { tab: 'user-guide', label: 'How to Use CRM', icon: CircleHelp }
@@ -650,6 +685,14 @@ export const Sidebar = ({ onSignOut }) => {
         { tab: 'tasks', label: 'My Tasks', icon: TaskManagementIcon },
         { tab: 'projects', label: 'My Projects', icon: ProjectsIcon },
         { tab: 'daily-report', label: 'Daily Report', icon: DailyReportIcon },
+      ]
+    },
+    {
+      title: "APPRAISAL MANAGEMENT",
+      items: [
+        { tab: 'appraisal-dashboard', label: 'Appraisal Dashboard', icon: PerformanceIcon },
+        { tab: 'appraisal-self', label: 'My Appraisal', icon: CheckInsIcon },
+        { tab: 'appraisal-history', label: 'My Appraisal History', icon: AttendanceLogsIcon },
       ]
     },
     {

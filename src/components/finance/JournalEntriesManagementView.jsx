@@ -450,7 +450,7 @@ export const JournalEntriesManagementView = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Journal Entries</h1>
-            <p className="mt-1 text-sm text-slate-500">Manage, create and track all journal transactions.</p>
+            {/* <p className="mt-1 text-sm text-slate-500">Manage, create and track all journal transactions.</p> */}
           </div>
         </div>
         <div className="flex items-center gap-2">

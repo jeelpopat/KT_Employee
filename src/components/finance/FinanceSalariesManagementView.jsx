@@ -776,7 +776,7 @@ export const FinanceSalariesManagementView = () => {
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-indigo-700">Finance · Payroll</p>
             <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Salary Register</h1>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">All payroll periods in one place. Record cash or account payments after they are completed.</p>
+            {/* <p className="mt-1 text-xs text-slate-500 sm:text-sm">All payroll periods in one place. Record cash or account payments after they are completed.</p> */}
           </div>
         </div>
         <Button variant="outline" leftIcon={RotateCw} onClick={refreshSalaries} isDisabled={!companyId || isLoadingSalaries}>

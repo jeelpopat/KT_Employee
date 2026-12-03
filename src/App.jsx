@@ -70,6 +70,7 @@ const ReportView = lazy(() => import('./components/placeholders/PlaceholderViews
 const DeductionMasterView = lazy(() => import('./components/deductions/DeductionMasterView.jsx').then(m => ({ default: m.DeductionMasterView || m.default })));
 const EmployeeDeductionsView = lazy(() => import('./components/deductions/EmployeeDeductionsView.jsx').then(m => ({ default: m.EmployeeDeductionsView || m.default })));
 const DeductionReportsView = lazy(() => import('./components/deductions/DeductionReportsView.jsx').then(m => ({ default: m.DeductionReportsView || m.default })));
+const AppraisalView = lazy(() => import('./components/appraisal/AppraisalView.jsx').then(m => ({ default: m.AppraisalView || m.default })));
 
 const MainLayout = ({ handleSignOut }) => {
   const {
@@ -268,6 +269,34 @@ const MainLayout = ({ handleSignOut }) => {
       case 'team-deductions':
       case 'my-deductions': return <EmployeeDeductionsView />;
       case 'deduction-reports': return <DeductionReportsView />;
+      case 'appraisal-dashboard': return <AppraisalView initialTab="dashboard" />;
+      case 'appraisal-cycles': return <AppraisalView initialTab="cycles" />;
+      case 'appraisal-records':
+      case 'appraisal-team':
+      case 'appraisal-pending':
+      case 'appraisal-final':
+      case 'appraisal-increments':
+      case 'appraisal-history':
+      case 'appraisal-reports':
+      case 'appraisal-audit':
+      case 'appraisal-self':
+      case 'appraisal-hr':
+        return (
+          <AppraisalView
+            initialTab={
+              currentTab === 'appraisal-cycles' ? 'cycles'
+                : currentTab === 'appraisal-team' || currentTab === 'appraisal-records' ? 'records'
+                  : currentTab === 'appraisal-pending' ? 'pending'
+                    : currentTab === 'appraisal-final' ? 'final'
+                      : currentTab === 'appraisal-increments' ? 'increments'
+                        : currentTab === 'appraisal-history' ? 'history'
+                          : currentTab === 'appraisal-reports' ? 'reports'
+                            : currentTab === 'appraisal-audit' ? 'audit'
+                              : currentTab === 'appraisal-hr' ? 'hr-review'
+                                : 'self'
+            }
+          />
+        );
       case 'user-guide': return <UserGuideView />;
 
       default: return (userRole === 'admin' || userRole === 'hr') ? <AdminDashboardView /> : <DashboardView />;
