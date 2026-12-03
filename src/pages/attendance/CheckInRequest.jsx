@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
+import { parseTimeToMinutes } from "../../utils/timelineUtils";
+import { ATTENDANCE_LIMITS } from "../../services/attendanceService";
 import { useApp } from "../../context/AppContext";
 import { BASE_URL } from "../../api/config.js";
 
@@ -339,6 +341,40 @@ const formatCheckInTime = (value) => {
     minute: "2-digit",
     hour12: true,
   });
+};
+
+const getCheckInTimeBadge = (time, isLate) => {
+  const checkInMinutes = parseTimeToMinutes(time);
+  const { LATE_END, HALF_DAY_END } = ATTENDANCE_LIMITS.CHECKIN_WINDOWS;
+
+  if (checkInMinutes !== null && checkInMinutes > HALF_DAY_END) {
+    return {
+      label: "Absent",
+      className: "bg-red-50 text-red-700 border-red-200",
+    };
+  }
+
+  if (checkInMinutes !== null && checkInMinutes > LATE_END) {
+    return {
+      label: "Half Day",
+      className: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    };
+  }
+
+  return isLate
+    ? { label: "Late", className: "bg-amber-50 text-amber-700 border-amber-200" }
+    : null;
+};
+
+const renderCheckInTimeBadge = (time, isLate) => {
+  const badge = getCheckInTimeBadge(time, isLate);
+  if (!badge) return null;
+
+  return (
+    <span className={`px-1.5 py-0.2 text-[10px] font-semibold border rounded ${badge.className}`}>
+      {badge.label}
+    </span>
+  );
 };
 
 // ============================================================
@@ -1793,11 +1829,7 @@ export default function CheckInRequest() {
                     <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap font-normal">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-slate-800">{req.requestedTime}</span>
-                        {req.isLate && (
-                          <span className="px-1.5 py-0.2 text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded">
-                            Late
-                          </span>
-                        )}
+                        {renderCheckInTimeBadge(req.requestedTime, req.isLate)}
                       </div>
                     </td>
 
