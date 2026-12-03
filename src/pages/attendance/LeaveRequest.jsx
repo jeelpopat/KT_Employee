@@ -472,9 +472,19 @@ export default function LeaveRequest() {
   };
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [filterType, setFilterType] = useState("all");
+  const [filterTypes, setFilterTypes] = useState([]);
+  const [filterStatuses, setFilterStatuses] = useState([]);
+  const [filterApprovers, setFilterApprovers] = useState([]);
   const [showFilters, setShowFilters] = useState(false);
   const filterDropdownRef = useRef(null);
+
+  const toggleFilterOption = (setOptions, value) => {
+    setOptions((current) =>
+      current.includes(value)
+        ? current.filter((option) => option !== value)
+        : [...current, value]
+    );
+  };
 
   const [selectedLeave, setSelectedLeave] = useState(null);
 
@@ -984,6 +994,9 @@ export default function LeaveRequest() {
   useEffect(() => {
     if (!showFilters) return undefined;
 
+    const previousOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+
     const closeOnOutsideClick = (event) => {
       if (!filterDropdownRef.current?.contains(event.target)) {
         setShowFilters(false);
@@ -998,6 +1011,7 @@ export default function LeaveRequest() {
     document.addEventListener("keydown", closeOnEscape);
 
     return () => {
+      document.documentElement.style.overflow = previousOverflow;
       document.removeEventListener("mousedown", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
     };
@@ -1509,18 +1523,37 @@ export default function LeaveRequest() {
         reason.includes(search);
 
       const matchesType =
-        filterType === "all" ||
-        normalizedLeaveType === filterType;
+        filterTypes.length === 0 ||
+        filterTypes.includes(normalizedLeaveType);
+
+      const matchesStatus =
+        filterStatuses.length === 0 ||
+        filterStatuses.includes(normalizeStatus(request.approvalStatus).toLowerCase());
+
+      const approvalStageStatuses = {
+        teamlead: request.teamLeadStatus,
+        hr: request.hrStatus,
+        admin: request.adminStatus,
+      };
+      const matchesApprover =
+        filterApprovers.length === 0 ||
+        filterApprovers.some((approver) =>
+          ["Approved", "Rejected"].includes(normalizeStatus(approvalStageStatuses[approver]))
+        );
 
       return (
         matchesSearch &&
-        matchesType
+        matchesType &&
+        matchesStatus &&
+        matchesApprover
       );
     });
   }, [
     requests,
     searchTerm,
-    filterType,
+    filterTypes,
+    filterStatuses,
+    filterApprovers,
   ]);
 
   const availableLeaveTypes = useMemo(
@@ -1974,7 +2007,7 @@ export default function LeaveRequest() {
             >
               <Filter className="w-3.5 h-3.5 text-slate-500" />
               <span>Filters</span>
-              {filterType !== "all" && (
+              {(filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0) && (
                 <span className="w-2 h-2 rounded-full bg-[#034665]" />
               )}
               <ChevronDown
@@ -1983,36 +2016,150 @@ export default function LeaveRequest() {
             </button>
 
             {showFilters && (
-              <div className="absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl font-poppins p-1.5 animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute right-0 top-full z-50 mt-2 w-64 max-h-[min(36rem,calc(100dvh-18rem))] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white shadow-xl font-poppins p-1.5 animate-in fade-in zoom-in-95 duration-100">
                 <p className="border-b border-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   Leave Type
                 </p>
 
-                <div className="max-h-72 overflow-y-auto modal-scrollbar p-1">
-                  {[{ value: "all", label: "All Types" }, ...availableLeaveTypes.map((type) => ({
-                    value: type,
-                    label: formatLeaveType(type),
-                  }))].map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => {
-                        setFilterType(option.value);
-                        setShowFilters(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs sm:text-sm transition cursor-pointer ${
-                        filterType === option.value
+                <div className="space-y-0.5 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setFilterTypes([])}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs sm:text-sm transition cursor-pointer ${
+                      filterTypes.length === 0
+                        ? "bg-[#034665]/10 font-semibold text-[#034665]"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                      filterTypes.length === 0
+                        ? "border-[#034665] bg-[#034665] text-white"
+                        : "border-slate-300 bg-white"
+                    }`}>
+                      {filterTypes.length === 0 && <Check className="h-3 w-3" />}
+                    </span>
+                    <span>All Types</span>
+                  </button>
+                  {availableLeaveTypes.map((type) => (
+                    <label
+                      key={type}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs sm:text-sm transition cursor-pointer ${
+                        filterTypes.includes(type)
                           ? "bg-[#034665]/10 font-semibold text-[#034665]"
                           : "text-slate-700 hover:bg-slate-50"
                       }`}
                     >
-                      <span>{option.label}</span>
-                      {filterType === option.value && (
-                        <Check className="h-4 w-4 text-[#034665]" />
-                      )}
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={filterTypes.includes(type)}
+                        onChange={() => toggleFilterOption(setFilterTypes, type)}
+                        aria-label={`Filter by ${formatLeaveType(type)}`}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-[#034665]"
+                      />
+                      <span>{formatLeaveType(type)}</span>
+                    </label>
                   ))}
                 </div>
+
+                <p className="border-y border-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  Status
+                </p>
+
+                <div className="space-y-0.5 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setFilterStatuses([])}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs sm:text-sm transition cursor-pointer ${
+                      filterStatuses.length === 0
+                        ? "bg-[#034665]/10 font-semibold text-[#034665]"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                      filterStatuses.length === 0
+                        ? "border-[#034665] bg-[#034665] text-white"
+                        : "border-slate-300 bg-white"
+                    }`}>
+                      {filterStatuses.length === 0 && <Check className="h-3 w-3" />}
+                    </span>
+                    <span>All Statuses</span>
+                  </button>
+                  {[
+                    { value: "pending", label: "Pending" },
+                    { value: "approved", label: "Approved" },
+                    { value: "rejected", label: "Rejected" },
+                  ].map((option) => (
+                    <label
+                      key={option.value}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs sm:text-sm transition cursor-pointer ${
+                        filterStatuses.includes(option.value)
+                          ? "bg-[#034665]/10 font-semibold text-[#034665]"
+                          : "text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={filterStatuses.includes(option.value)}
+                        onChange={() => toggleFilterOption(setFilterStatuses, option.value)}
+                        aria-label={`Filter by ${option.label} status`}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-[#034665]"
+                      />
+                      <span>{option.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {["admin", "hr"].includes(loggedRole) && (
+                  <>
+                    <p className="border-y border-slate-100 px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      Actioned By
+                    </p>
+
+                    <div className="space-y-0.5 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setFilterApprovers([])}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs sm:text-sm transition cursor-pointer ${
+                          filterApprovers.length === 0
+                            ? "bg-[#034665]/10 font-semibold text-[#034665]"
+                            : "text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          filterApprovers.length === 0
+                            ? "border-[#034665] bg-[#034665] text-white"
+                            : "border-slate-300 bg-white"
+                        }`}>
+                          {filterApprovers.length === 0 && <Check className="h-3 w-3" />}
+                        </span>
+                        <span>All Approvers</span>
+                      </button>
+                      {[
+                        { value: "teamlead", label: "Team Lead (TL)" },
+                        { value: "hr", label: "HR" },
+                        { value: "admin", label: "Admin" },
+                      ].map((option) => (
+                        <label
+                          key={option.value}
+                          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs sm:text-sm transition cursor-pointer ${
+                            filterApprovers.includes(option.value)
+                              ? "bg-[#034665]/10 font-semibold text-[#034665]"
+                              : "text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={filterApprovers.includes(option.value)}
+                            onChange={() => toggleFilterOption(setFilterApprovers, option.value)}
+                            aria-label={`Filter by ${option.label} action`}
+                            className="h-4 w-4 shrink-0 cursor-pointer accent-[#034665]"
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -2029,13 +2176,13 @@ export default function LeaveRequest() {
               <Calendar className="w-7 h-7" />
             </div>
             <h3 className="text-base font-bold text-slate-800 font-poppins">
-              {searchTerm || filterType !== "all"
+              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0
                 ? "No Results Found"
                 : "No Leave Requests"}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 font-poppins">
-              {searchTerm || filterType !== "all"
-                ? "Try adjusting your search keywords or leave type filter."
+              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0
+                ? "Try adjusting your search keywords, leave type, status, or role filters."
                 : "Leave applications submitted by team members will appear here."}
             </p>
           </div>
