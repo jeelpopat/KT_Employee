@@ -43,6 +43,8 @@ import {
 import { showToast } from '../../components/common/Toast';
 import { useApp } from '../../context/AppContext';
 import { BASE_URL } from '../../api/config.js';
+import { classifyCheckInTime } from '../../utils/attendanceRules.js';
+import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 
 const ATTENDANCE_URL =
   `${BASE_URL}/api/attendance/admin/all`;
@@ -301,7 +303,7 @@ const getApprovalState = (item) => {
   return '';
 };
 
-const normalizeStatus = (item) => {
+const normalizeStatus = (item, attendanceRules = null) => {
   const approvalState = getApprovalState(item);
 
   if (approvalState === 'pending') {
@@ -339,28 +341,12 @@ const normalizeStatus = (item) => {
     return 'on leave';
   }
 
-  // Calculate status dynamically based on Check-In time (10:00-10:10 Present, 10:11-10:30 Late, 10:31-15:00 Half Day, >15:00 Absent)
   const checkInVal = item?.approvedCheckInTime || item?.checkInTime || item?.checkIn || item?.punchIn;
-  const checkInMinutes = parseTimeToMinutes(checkInVal);
-
-  if (checkInMinutes !== null) {
-    const OFFICE_START = 10 * 60 + 10; // 10:10 AM (610 mins)
-    const LATE_CUTOFF = 10 * 60 + 30;  // 10:30 AM (630 mins)
-    const HALF_DAY_CUTOFF = 15 * 60;   // 3:00 PM / 15:00 (900 mins)
-
-    if (checkInMinutes > HALF_DAY_CUTOFF) {
-      return 'absent';
-    }
-    if (checkInMinutes > LATE_CUTOFF) {
-      return 'half day';
-    }
-    if (checkInMinutes > OFFICE_START) {
-      return 'late';
-    }
-    if (checkInMinutes <= OFFICE_START) {
-      return 'on time';
-    }
-  }
+  const checkInClassification = classifyCheckInTime(checkInVal, attendanceRules);
+  if (checkInClassification === 'absent') return 'absent';
+  if (checkInClassification === 'half_day') return 'half day';
+  if (checkInClassification === 'late') return 'late';
+  if (checkInClassification === 'present') return 'on time';
 
   if (
     item?.isAbsent === true ||
@@ -416,9 +402,6 @@ const normalizeStatus = (item) => {
   }
 
   if (totalHours >= 8) {
-    if (checkInMinutes !== null && checkInMinutes > (10 * 60 + 10)) {
-      return 'late'; // Converted from Half Day to Present + Late if 8h completed
-    }
     return 'on time';
   }
 
@@ -428,7 +411,7 @@ const normalizeStatus = (item) => {
 /* =========================================================
    MAP API LOG
 ========================================================= */
-const mapLog = (item, index) => {
+const mapLog = (item, index, attendanceRules = null) => {
   const sessions = Array.isArray(item?.sessions) ? item.sessions : [];
   const firstSession = sessions.find((session) => session?.checkin || session?.checkIn) || {};
   const lastSessionWithCheckout = [...sessions].reverse().find((session) => session?.checkout || session?.checkOut) || firstSession;
@@ -558,7 +541,7 @@ const mapLog = (item, index) => {
     : isPending
       ? 'pending'
       : (hasCheckIn && isApproved
-        ? normalizeStatus(item)
+        ? normalizeStatus(item, attendanceRules)
         : (rawStatus === 'on leave' || rawStatus === 'leave' || rawStatus === 'onleave'
           ? 'on leave'
           : (rawStatus === 'half day' || rawStatus === 'half-day' || rawStatus === 'halfday' || rawStatus === 'half_day'
@@ -1102,6 +1085,7 @@ const AttendanceTimeline = ({
 export default function AttendanceLogs() {
   const navigate = useNavigate();
   const { userRole } = useApp() || {};
+  const { attendanceRules } = useAttendanceRules();
   const canManageFinalization = userRole === 'admin' || userRole === 'hr';
   const [selectedDate, setSelectedDate] =
     useState(getTodayLocal());
@@ -1715,7 +1699,7 @@ export default function AttendanceLogs() {
       });
 
       const mappedLogs = combinedLogs
-        .map(mapLog)
+        .map((item, index) => mapLog(item, index, attendanceRules))
         .filter((log) => log && log.name && !isUnknownEmployeeOrUser(log.name));
 
       setLogs(mappedLogs);
@@ -1779,7 +1763,7 @@ export default function AttendanceLogs() {
       document.removeEventListener("visibilitychange", handleVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, viewMode]);
+  }, [selectedDate, viewMode, attendanceRules]);
 
   const handleJumpToday = () => {
     setSelectedDate(getTodayLocal());
@@ -1806,7 +1790,7 @@ export default function AttendanceLogs() {
       if (res.ok) {
         const data = await res.json();
         const records = data.attendance || data.data || normalizeLogs(data);
-        const mapped = records.map(mapLog);
+        const mapped = records.map((item, index) => mapLog(item, index, attendanceRules));
         mapped.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
         setEmployeeHistoryList(mapped);
       } else {
@@ -1854,7 +1838,7 @@ export default function AttendanceLogs() {
           const data = await res.json();
           const records = data.attendance || data.data || normalizeLogs(data);
           const mapped = records
-            .map(mapLog)
+            .map((item, index) => mapLog(item, index, attendanceRules))
             .filter((r) => {
               const d = r.date ? (r.date.length >= 10 ? r.date.slice(0, 10) : r.date) : '';
               return (!historyFromDate || d >= historyFromDate) && (!historyToDate || d <= historyToDate);
@@ -1911,7 +1895,7 @@ export default function AttendanceLogs() {
       }
 
       const mapped = allFetchedLogs
-        .map(mapLog)
+        .map((item, index) => mapLog(item, index, attendanceRules))
         .filter((l) => l && l.name && !isUnknownEmployeeOrUser(l.name));
       mapped.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
       setHistoryLogs(mapped);
@@ -2308,7 +2292,7 @@ export default function AttendanceLogs() {
      ATTENDANCE COUNTS
   ========================================================= */
   const getNormalizedStatus = (log) => {
-    return normalizeStatus(log);
+    return normalizeStatus(log, attendanceRules);
   };
 
   const onTimeCount = logs.filter((log) => {
@@ -2375,7 +2359,7 @@ export default function AttendanceLogs() {
 
     const matchesSearch = !search || name.includes(search) || email.includes(search) || dept.includes(search) || dateStr.includes(search);
 
-    const s = normalizeStatus(log);
+    const s = normalizeStatus(log, attendanceRules);
     const filter = historyFilterStatus.toLowerCase().trim();
     let matchesStatus = filter === 'all';
     if (!matchesStatus) {
@@ -2391,16 +2375,16 @@ export default function AttendanceLogs() {
   });
 
   const historyOnTimeCount = filteredHistoryLogs.filter((l) => {
-    const s = normalizeStatus(l);
+    const s = normalizeStatus(l, attendanceRules);
     return s === 'on time' || s === 'present';
   }).length;
 
-  const historyLateCount = filteredHistoryLogs.filter((l) => normalizeStatus(l) === 'late').length;
+  const historyLateCount = filteredHistoryLogs.filter((l) => normalizeStatus(l, attendanceRules) === 'late').length;
   const historyHalfDayCount = filteredHistoryLogs.filter((l) => {
-    const s = normalizeStatus(l);
+    const s = normalizeStatus(l, attendanceRules);
     return s === 'half day' || s === 'half-day' || s === 'halfday';
   }).length;
-  const historyAbsentCount = filteredHistoryLogs.filter((l) => normalizeStatus(l) === 'absent').length;
+  const historyAbsentCount = filteredHistoryLogs.filter((l) => normalizeStatus(l, attendanceRules) === 'absent').length;
 
   /* =========================================================
      EMPLOYEE HISTORY FILTERING & METRICS
@@ -2414,7 +2398,7 @@ export default function AttendanceLogs() {
     }
     // Status filter
     if (empHistoryStatus && empHistoryStatus !== 'all') {
-      const s = normalizeStatus(log);
+      const s = normalizeStatus(log, attendanceRules);
       if (empHistoryStatus === 'on time' || empHistoryStatus === 'present') {
         if (s !== 'on time' && s !== 'present') return false;
       } else if (empHistoryStatus === 'half day') {
@@ -2435,15 +2419,15 @@ export default function AttendanceLogs() {
   });
 
   const empOnTimeCount = filteredEmployeeHistory.filter((l) => {
-    const s = normalizeStatus(l);
+    const s = normalizeStatus(l, attendanceRules);
     return s === 'on time' || s === 'present';
   }).length;
-  const empLateCount = filteredEmployeeHistory.filter((l) => normalizeStatus(l) === 'late').length;
+  const empLateCount = filteredEmployeeHistory.filter((l) => normalizeStatus(l, attendanceRules) === 'late').length;
   const empHalfDayCount = filteredEmployeeHistory.filter((l) => {
-    const s = normalizeStatus(l);
+    const s = normalizeStatus(l, attendanceRules);
     return s === 'half day' || s === 'half-day' || s === 'halfday';
   }).length;
-  const empAbsentCount = filteredEmployeeHistory.filter((l) => normalizeStatus(l) === 'absent').length;
+  const empAbsentCount = filteredEmployeeHistory.filter((l) => normalizeStatus(l, attendanceRules) === 'absent').length;
 
   /* =========================================================
      EXPORT EXCEL
@@ -2572,7 +2556,7 @@ export default function AttendanceLogs() {
           if (item.userId && isFinanceOrExcludedUser(item.userId)) return false;
           return true;
         })
-        .map(mapLog)
+        .map((item, index) => mapLog(item, index, attendanceRules))
         .sort((firstLog, secondLog) => {
           const nameOrder = firstLog.name.localeCompare(secondLog.name, 'en', {
             sensitivity: 'base',
@@ -3509,7 +3493,7 @@ export default function AttendanceLogs() {
                   <span>Full Day (Present)</span>
                 </div>
                 <p className="text-white text-sm font-bold mt-1">≥ 8h (480 mins)</p>
-                <p className="text-[11px] text-sky-200 mt-0.5">Check-in ≤ 10:30 AM cutoff; else capped to half-day.</p>
+                <p className="text-[11px] text-sky-200 mt-0.5">Attendance status follows the latest saved office rules.</p>
               </div>
 
               <div className="bg-white/10 rounded-xl p-3 backdrop-blur-xs">

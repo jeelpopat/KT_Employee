@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import api from '../../api/axios.js';
+import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 import {
   computeNineHourTimeline,
   isTodayDate,
@@ -47,6 +48,7 @@ const getAttendanceSummary = (payload, depth = 0) => {
 
 export const AttendanceView = () => {
   const { userRole } = useApp();
+  const { attendanceRules } = useAttendanceRules();
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [attendanceError, setAttendanceError] = useState('');
   const [holidayError, setHolidayError] = useState('');
@@ -643,7 +645,8 @@ export const AttendanceView = () => {
                         isPending: isRecordPending,
                         rejectionReason: displayRejectionReason,
                         status: isRecordRejected ? 'rejected' : record.status,
-                        isCompleted: Boolean(record.checkOutTime && record.checkOutTime !== '--:--' && record.checkOutTime !== 'null')
+                        isCompleted: Boolean(record.checkOutTime && record.checkOutTime !== '--:--' && record.checkOutTime !== 'null'),
+                        attendanceRules
                       });
 
                       if (isRecordRejected || derived.status === 'rejected') {

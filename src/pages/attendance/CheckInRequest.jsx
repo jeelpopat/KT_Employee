@@ -17,11 +17,13 @@ import {
   Phone,
   Mail,
   Shield,
+  Settings,
 } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
-import { parseTimeToMinutes } from "../../utils/timelineUtils";
-import { ATTENDANCE_LIMITS } from "../../services/attendanceService";
+import { classifyCheckInTime, validateAttendanceRules } from "../../utils/attendanceRules";
+import { saveAttendanceRules } from "../../services/attendanceRulesService";
+import { useAttendanceRules } from "../../hooks/useAttendanceRules";
 import { useApp } from "../../context/AppContext";
 import { BASE_URL } from "../../api/config.js";
 
@@ -343,31 +345,30 @@ const formatCheckInTime = (value) => {
   });
 };
 
-const getCheckInTimeBadge = (time, isLate) => {
-  const checkInMinutes = parseTimeToMinutes(time);
-  const { LATE_END, HALF_DAY_END } = ATTENDANCE_LIMITS.CHECKIN_WINDOWS;
+const getCheckInTimeBadge = (time, isLate, attendanceRules) => {
+  const classification = classifyCheckInTime(time, attendanceRules);
 
-  if (checkInMinutes !== null && checkInMinutes > HALF_DAY_END) {
+  if (classification === "absent") {
     return {
       label: "Absent",
       className: "bg-red-50 text-red-700 border-red-200",
     };
   }
 
-  if (checkInMinutes !== null && checkInMinutes > LATE_END) {
+  if (classification === "half_day") {
     return {
       label: "Half Day",
       className: "bg-indigo-50 text-indigo-700 border-indigo-200",
     };
   }
 
-  return isLate
+  return classification === "late" || (classification === null && isLate)
     ? { label: "Late", className: "bg-amber-50 text-amber-700 border-amber-200" }
     : null;
 };
 
-const renderCheckInTimeBadge = (time, isLate) => {
-  const badge = getCheckInTimeBadge(time, isLate);
+const renderCheckInTimeBadge = (time, isLate, attendanceRules) => {
+  const badge = getCheckInTimeBadge(time, isLate, attendanceRules);
   if (!badge) return null;
 
   return (
@@ -738,11 +739,69 @@ const mapRequest = (item, index) => {
 
 export default function CheckInRequest() {
   const { user: contextUser, userRole } = useApp();
+  const { attendanceRules, refreshAttendanceRules } = useAttendanceRules();
+  const [showAttendanceRules, setShowAttendanceRules] = useState(false);
+  const [attendanceRulesDraft, setAttendanceRulesDraft] = useState({
+    officeStartTime: "",
+    presentUntil: "",
+    lateFrom: "",
+    halfDayFrom: "",
+    absentFrom: "",
+    noCheckInAbsentTime: "",
+  });
+  const [savingAttendanceRules, setSavingAttendanceRules] = useState(false);
+  const [attendanceRulesFormError, setAttendanceRulesFormError] = useState("");
+  const [attendanceRulesSaveMessage, setAttendanceRulesSaveMessage] = useState("");
+  const isAdminOrHr = ["admin", "hr"].includes(String(userRole || contextUser?.role || "").toLowerCase().trim());
   const isTeamLead =
     userRole === 'team_leader' ||
     userRole === 'team lead' ||
     contextUser?.role === 'team_leader' ||
     contextUser?.role === 'team lead';
+
+  const openAttendanceRules = () => {
+    setAttendanceRulesDraft(attendanceRules || {
+      officeStartTime: "",
+      presentUntil: "",
+      lateFrom: "",
+      halfDayFrom: "",
+      absentFrom: "",
+      noCheckInAbsentTime: "",
+    });
+    setAttendanceRulesFormError("");
+    setAttendanceRulesSaveMessage("");
+    setShowAttendanceRules(true);
+    refreshAttendanceRules().then((latestRules) => {
+      if (latestRules) setAttendanceRulesDraft(latestRules);
+    });
+  };
+
+  const handleAttendanceRuleChange = (field, value) => {
+    setAttendanceRulesDraft((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleSaveAttendanceRules = async () => {
+    const validationError = validateAttendanceRules(attendanceRulesDraft);
+    if (validationError) {
+      setAttendanceRulesFormError(validationError);
+      return;
+    }
+
+    setSavingAttendanceRules(true);
+    setAttendanceRulesFormError("");
+    setAttendanceRulesSaveMessage("");
+    try {
+      const savedRules = await saveAttendanceRules(attendanceRulesDraft);
+      setAttendanceRulesDraft(savedRules);
+      setAttendanceRulesSaveMessage("Attendance rules saved and confirmed from the server.");
+      window.dispatchEvent(new Event("attendance-rules-updated"));
+    } catch (saveError) {
+      console.error("Failed to save attendance rules:", saveError);
+      setAttendanceRulesFormError(saveError.message || "Attendance rules could not be saved.");
+    } finally {
+      setSavingAttendanceRules(false);
+    }
+  };
 
   const [adminApproverId, setAdminApproverId] = useState(() => getLoggedInAdminId(contextUser));
   const [allUsers, setAllUsers] = useState([]);
@@ -1616,8 +1675,95 @@ export default function CheckInRequest() {
           >
             <RefreshCw size={13} className={`text-slate-600 ${loading ? "animate-spin text-[#0088cc]" : ""}`} />
           </button>
+          {isAdminOrHr && (
+            <button
+              type="button"
+              onClick={openAttendanceRules}
+              title="Configure automatic attendance timing rules"
+              className="h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-md shadow-2xs inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+            >
+              <Settings size={13} />
+              Attendance Rules
+            </button>
+          )}
         </div>
       </div>
+
+      {isAdminOrHr && (
+        <Modal
+          isOpen={showAttendanceRules}
+          onClose={() => {
+            if (!savingAttendanceRules) setShowAttendanceRules(false);
+          }}
+          title="Attendance Rules"
+          subtitle="Configure when automatic attendance statuses are applied."
+          size="lg"
+          closeOnBackdrop={!savingAttendanceRules}
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAttendanceRules(false)}
+                disabled={savingAttendanceRules}
+                className="h-9 px-3.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAttendanceRules}
+                disabled={savingAttendanceRules}
+                className="h-9 px-4 text-xs font-medium text-white bg-[#034665] rounded-md hover:bg-[#02334a] disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {savingAttendanceRules ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 size={14} />}
+                Save Rules
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {attendanceRulesFormError && (
+              <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {attendanceRulesFormError}
+              </div>
+            )}
+            {attendanceRulesSaveMessage && (
+              <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                {attendanceRulesSaveMessage}
+              </div>
+            )}
+            {attendanceRulesSaveMessage === "" && !attendanceRules && (
+              <p className="text-[11px] text-slate-500">
+                Saved rules are not available yet. Enter all six times and save to load them from the server.
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                ["officeStartTime", "Office Start Time"],
+                ["presentUntil", "Present Until"],
+                ["lateFrom", "Late From"],
+                ["halfDayFrom", "Half Day From"],
+                ["absentFrom", "Absent From"],
+                ["noCheckInAbsentTime", "No Check-in Absent Time"],
+              ].map(([field, label]) => (
+                <label key={field} className="block text-xs font-medium text-slate-700">
+                  <span className="mb-1.5 block">{label}</span>
+                  <input
+                    type="time"
+                    required
+                    value={attendanceRulesDraft[field] || ""}
+                    onChange={(event) => handleAttendanceRuleChange(field, event.target.value)}
+                    className="w-full h-9 rounded-md border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0088cc]"
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Present, Late, Half Day, and Absent remain automatic; this configuration changes cutoffs only and adds no manual status selection.
+            </p>
+          </div>
+        </Modal>
+      )}
 
       {/* ===================================================
           2. TOP 3 METRIC SUMMARY CARDS (Matches Figma 2-card spec)
@@ -1829,7 +1975,7 @@ export default function CheckInRequest() {
                     <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap font-normal">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-slate-800">{req.requestedTime}</span>
-                        {renderCheckInTimeBadge(req.requestedTime, req.isLate)}
+                        {renderCheckInTimeBadge(req.requestedTime, req.isLate, attendanceRules)}
                       </div>
                     </td>
 

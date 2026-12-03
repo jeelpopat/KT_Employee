@@ -1,5 +1,6 @@
 // src/utils/timelineUtils.js
 // Fixed 9-Hour Timeline computation and formatting utilities
+import { classifyCheckInTime } from "./attendanceRules.js";
 
 /**
  * Total minutes in standard fixed shift: 9 Hours = 540 Minutes
@@ -1228,11 +1229,7 @@ export const computeNineHourTimeline = ({
  *    - If net working hours < 4h (240 mins) -> 'Absent'
  *
  * 4. Check-in Time Rule (Used upon check-in or when shift is ongoing / before checkout):
- *    - 09:30 AM to 10:10 AM -> 'Present'
- *    - 10:11 AM to 10:30 AM -> 'Present (Late)' / 'Late'
- *    - 10:31 AM to 03:00 PM (15:00) -> 'Half Day'
- *    - After 03:00 PM (> 15:00) -> 'Absent'
- *    - Before 09:30 AM -> 'Present' (early/on time)
+ *    - Uses the latest attendance rules fetched from the office settings API.
  */
 export const deriveAttendanceStatus = ({
   checkInTime = null,
@@ -1246,7 +1243,8 @@ export const deriveAttendanceStatus = ({
   isPending = false,
   rejectionReason = '',
   status = null,
-  isCompleted = false
+  isCompleted = false,
+  attendanceRules = null
 }) => {
   const statusStr = String(status || '').toLowerCase().trim();
   const adminStr = String(adminStatus || '').toLowerCase().trim();
@@ -1310,22 +1308,8 @@ export const deriveAttendanceStatus = ({
     }
   }
 
-  // Check-in Time evaluation:
-  // 09:30 AM = 570 mins, 10:10 AM = 610 mins
-  // 10:11 AM = 611 mins, 10:30 AM = 630 mins
-  // 10:31 AM = 631 mins, 03:00 PM (15:00) = 900 mins
-  let checkInClassification = 'present';
-  if (inMins !== null) {
-    if (inMins > 900) {
-      checkInClassification = 'absent'; // After 3:00 PM
-    } else if (inMins > 630) {
-      checkInClassification = 'half_day'; // 10:31 AM to 3:00 PM
-    } else if (inMins > 610) {
-      checkInClassification = 'late'; // 10:11 AM to 10:30 AM
-    } else {
-      checkInClassification = 'present'; // 09:30 AM to 10:10 AM (or earlier)
-    }
-  }
+  // Check-in time thresholds come from the latest saved office rules.
+  const checkInClassification = classifyCheckInTime(checkInTime, attendanceRules) || 'present';
 
   // FIRST PRIORITY RULE: Working hours rule (applies when checked out or shift completed)
   // Work Hours >= presentHours (default 8h = 480 mins) -> "present" (or "late" if converted from half-day, or half-day if break exceeded).
@@ -1364,7 +1348,7 @@ export const deriveAttendanceStatus = ({
       };
     }
 
-    // Check-in between 10:31 AM - 3:00 PM converts to PRESENT + LATE if 8 hours completed
+    // Completing a full shift can convert a half-day check-in classification to Late.
     if (checkInClassification === 'half_day') {
       return {
         status: 'late',
@@ -1379,7 +1363,7 @@ export const deriveAttendanceStatus = ({
       return {
         status: 'late',
         label: 'Present (Late)',
-        reason: 'Checked in between 10:11 - 10:30 AM',
+        reason: 'Checked in during the configured late window',
         badgeClass: 'text-amber-700 bg-amber-50 border-amber-200',
         dotClass: 'bg-amber-500'
       };
@@ -1410,7 +1394,7 @@ export const deriveAttendanceStatus = ({
       return {
         status: 'late',
         label: 'Late',
-        reason: 'Checked in between 10:11 - 10:30 AM',
+        reason: 'Checked in during the configured late window',
         badgeClass: 'text-amber-700 bg-amber-50 border-amber-200',
         dotClass: 'bg-amber-500'
       };
@@ -1420,7 +1404,7 @@ export const deriveAttendanceStatus = ({
       return {
         status: 'half_day',
         label: 'Half Day',
-        reason: 'Checked in between 10:31 AM - 3:00 PM',
+        reason: 'Checked in during the configured half-day window',
         badgeClass: 'text-indigo-700 bg-indigo-50 border-indigo-200',
         dotClass: 'bg-indigo-600'
       };
@@ -1430,7 +1414,7 @@ export const deriveAttendanceStatus = ({
       return {
         status: 'absent',
         label: 'Absent',
-        reason: 'Checked in after 3:00 PM',
+        reason: 'Checked in at or after the configured absent time',
         badgeClass: 'text-red-700 bg-red-50 border-red-200',
         dotClass: 'bg-red-500'
       };

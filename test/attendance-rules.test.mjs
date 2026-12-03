@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import {
+  classifyCheckInTime,
+  normalizeAttendanceRules,
+  validateAttendanceRules,
+} from "../src/utils/attendanceRules.js";
+import { deriveAttendanceStatus } from "../src/utils/timelineUtils.js";
+
+const legacySettings = {
+  workStartTime: "09:30",
+  lateAfter: "10:10",
+  halfDayAfter: "11:00",
+  absentAfter: "12:00",
+};
+const rules = normalizeAttendanceRules(legacySettings);
+
+assert.deepEqual(rules, {
+  officeStartTime: "09:30",
+  presentUntil: "10:10",
+  lateFrom: "10:11",
+  halfDayFrom: "11:00",
+  absentFrom: "12:00",
+  noCheckInAbsentTime: "12:00",
+});
+assert.equal(classifyCheckInTime("10:10", rules), "present");
+assert.equal(classifyCheckInTime("10:11 AM", rules), "late");
+assert.equal(classifyCheckInTime("11:00", rules), "half_day");
+assert.equal(classifyCheckInTime("12:00", rules), "absent");
+assert.equal(
+  validateAttendanceRules({ ...rules, lateFrom: "10:12" }).length > 0,
+  true,
+  "Late From must directly follow Present Until."
+);
+assert.equal(
+  deriveAttendanceStatus({ checkInTime: "10:11 AM", attendanceRules: rules }).status,
+  "late",
+  "The ongoing attendance classification uses the configured late cutoff."
+);
+
+console.log("Attendance status classification follows saved timing rules.");

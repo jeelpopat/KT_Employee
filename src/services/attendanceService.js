@@ -142,11 +142,6 @@ export const ATTENDANCE_LIMITS = {
   MAX_BREAK_MINUTES: 60, // 60 mins (1 hour)
   FULL_DAY_MIN_MINUTES: 480, // 8h (minimum working-hour threshold)
   HALF_DAY_MIN_MINUTES: 240, // 4h
-  CHECKIN_WINDOWS: {
-    ON_TIME_END: 610, // 10:10 AM
-    LATE_END: 630,    // 10:30 AM (capped to half-day if check-in after 10:30 AM)
-    HALF_DAY_END: 900 // 03:00 PM (absent after 3:00 PM)
-  }
 };
 
 export const getAttendanceErrorMessage = (error) => (

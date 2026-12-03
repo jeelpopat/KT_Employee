@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useApp, resolveEmployeeName, fetchLiveUserProfile } from '../../context/AppContext.jsx';
 import api, { BASE_URL } from '../../api/axios.js';
+import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 import { showToast } from '../common/Toast.jsx';
 import {
   computeNineHourTimeline,
@@ -201,6 +202,7 @@ const getTopLevelBreak = (record) => ({
 
 export const DashboardView = ({ attendanceOnly = false } = {}) => {
   const { user, userRole, setAttendanceStatus: setGlobalAttendanceStatus } = useApp();
+  const { attendanceRules } = useAttendanceRules();
 
   const isTeamLeader = 
     userRole === 'team_leader' || 
@@ -945,7 +947,8 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
       isPending: isPendingApproval,
       rejectionReason: rejectionReasonText,
       status: hasCheckInActivity ? ta?.status : null,
-      isCompleted: hasCheckedOut
+      isCompleted: hasCheckedOut,
+      attendanceRules
     });
     setAttendanceEvaluation(evalStatus);
     setAttendanceClassification(getAttendanceClassification(
@@ -1009,7 +1012,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     }
     setTodaySegments(isRejected ? [] : (segments || []));
     setTodayBreaks(isRejected ? [] : (breaksList || []));
-  }, [setGlobalAttendanceStatus]);
+  }, [setGlobalAttendanceStatus, attendanceRules]);
 
   // Lightweight attendance-only query (called on interval and after actions)
   const fetchTodayAttendance = useCallback(async (resolvedUserId, fallbackAttendance) => {
