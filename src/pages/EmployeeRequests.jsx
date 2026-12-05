@@ -990,25 +990,8 @@ const EmployeeRequests = () => {
   const handleApproveClick = async (user) => {
     setApprovalError('');
     setApprovingUser(user);
-
-    // If applicant role is Team Lead, TL assignment is not applicable
-    const isApplicantTL = isTeamLeadUser(user);
     setTlAssignmentMode('existing');
-    if (isApplicantTL) {
-      setSelectedTeamLeadId('');
-    } else {
-      // 1. Ensure Team Leads are loaded and pre-fill existing TL if available
-      let currentTLs = teamLeads;
-      if (!currentTLs || currentTLs.length === 0) {
-        currentTLs = await fetchTeamLeads();
-      }
-      const existingTL = getAssignedTeamLead(user);
-      if (existingTL?.id && currentTLs.some(t => String(t._id || t.userId || t.id) === String(existingTL.id))) {
-        setSelectedTeamLeadId(String(existingTL.id));
-      } else {
-        setSelectedTeamLeadId('');
-      }
-    }
+    setSelectedTeamLeadId('');
 
     // 2. Ensure companies are loaded
     let currentCompanies = companies;
@@ -2946,10 +2929,9 @@ const EmployeeRequests = () => {
                           {teamLeads.map((tl) => {
                             const tlId = String(tl._id || tl.id || tl.userId);
                             const tlName = tl.name || tl.fullName || 'Team Lead';
-                            const desig = tl.designation || tl.department || tl.role || '';
                             return (
                               <option key={tlId} value={tlId}>
-                                {tlName} {desig ? `(${desig})` : ''} {tl.email ? `• ${tl.email}` : ''}
+                                {tlName} {tl.email ? `• ${tl.email}` : ''}
                               </option>
                             );
                           })}
@@ -2969,7 +2951,7 @@ const EmployeeRequests = () => {
                               )}
                             </div>
                             <span className="text-[10px] font-bold text-blue-800 uppercase px-2 py-0.5 rounded bg-blue-50 border border-blue-200">
-                              {currentTL.designation || 'Team Lead'}
+                              Team Lead
                             </span>
                           </div>
                         );
