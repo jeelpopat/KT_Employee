@@ -32,6 +32,13 @@ import { useAttendanceRules } from "../../hooks/useAttendanceRules";
 import { useApp } from "../../context/AppContext";
 import { BASE_URL } from "../../api/config.js";
 
+const getAttendanceRulesErrorMessage = (error, fallback) => {
+  const serverMessage = error?.response?.data?.message || error?.response?.data?.error;
+  return (typeof serverMessage === "string" && serverMessage.trim()) ||
+    error?.message ||
+    fallback;
+};
+
 // Validate 24-character hexadecimal MongoDB ObjectId
 const isValidObjectId = (id) => typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id.trim());
 
@@ -793,7 +800,9 @@ export default function CheckInRequest() {
       window.dispatchEvent(new Event("attendance-rules-updated"));
     } catch (saveError) {
       console.error("Failed to save attendance rules:", saveError);
-      setAttendanceRulesFormError(saveError.message || "Attendance rules could not be saved.");
+      setAttendanceRulesFormError(
+        getAttendanceRulesErrorMessage(saveError, "Attendance rules could not be saved.")
+      );
     } finally {
       setSavingAttendanceRules(false);
     }
@@ -810,7 +819,9 @@ export default function CheckInRequest() {
       window.dispatchEvent(new Event("attendance-rules-updated"));
     } catch (resetError) {
       console.error("Failed to reset attendance rules:", resetError);
-      setAttendanceRulesFormError(resetError.message || "Attendance rules could not be reset.");
+      setAttendanceRulesFormError(
+        getAttendanceRulesErrorMessage(resetError, "Attendance rules could not be reset.")
+      );
     } finally {
       setSavingAttendanceRules(false);
     }
