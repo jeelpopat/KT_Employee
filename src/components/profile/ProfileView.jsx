@@ -15,6 +15,7 @@ import {
 import { useApp, resolveEmployeeName, resolveEmployeeData, fetchLiveUserProfile } from '../../context/AppContext.jsx';
 import api, { BASE_URL } from '../../api/axios.js'; 
 import { getDateOfBirthValidationError, getTodayDateString } from '../../utils/dateOfBirthValidation.js';
+import { normalizeGender } from '../../utils/employeeRoles.js';
 import companyLogo from '../../assets/Logo.png';
 import aadharProofIcon from '../../assets/profile/aadhar-proof-icon.png';
 import panProofIcon from '../../assets/profile/pan-proof-icon.png';
@@ -486,7 +487,7 @@ export const ProfileView = () => {
   const [dobValidationError, setDobValidationError] = useState('');
   const [genderInput, setGenderInput] = useState(() => {
     const emp = resolveEmployeeData(contextUser);
-    return contextUser?.gender || emp?.gender || '';
+    return normalizeGender(contextUser?.gender || emp?.gender || '');
   });
   const [bloodGroupInput, setBloodGroupInput] = useState(() => {
     const emp = resolveEmployeeData(contextUser);
@@ -716,7 +717,7 @@ export const ProfileView = () => {
         typeof rawDob === 'string' && rawDob.includes('T') ? rawDob.split('T')[0] : rawDob
       ));
       const rawGender = prof.gender || emp.gender || effectiveData.gender || contextUser?.gender || '';
-      setGenderInput(rawGender);
+      setGenderInput(normalizeGender(rawGender));
       const rawBloodGroup = prof.bloodGroup || emp.bloodGroup || effectiveData.bloodGroup || contextUser?.bloodGroup || '';
       setBloodGroupInput(rawBloodGroup);
 
@@ -2303,7 +2304,7 @@ export const ProfileView = () => {
   const dobRaw = prof.dob || emp.dob || profileData?.dob || contextUser?.dob;
   const dob = dobRaw ? formatDate(dobRaw) : 'Not Provided';
 
-  const gender = prof.gender || emp.gender || profileData?.gender || contextUser?.gender || 'Not Specified';
+  const gender = normalizeGender(prof.gender || emp.gender || profileData?.gender || contextUser?.gender || 'Not Specified');
   const bloodGroup = prof.bloodGroup || emp.bloodGroup || profileData?.bloodGroup || contextUser?.bloodGroup || 'Not Specified';
 
   const accountCreatedRaw = prof.createdAt || profileData?.createdAt || contextUser?.createdAt;

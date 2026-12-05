@@ -39,6 +39,7 @@ import {
   isUnknownEmployeeOrUser,
   resolveRoleName,
 } from '../utils/roleFilters';
+import { normalizeGender } from '../utils/employeeRoles';
 import { fetchTeamsList } from '../utils/teamLeadUtils';
 
 const roleLookupCache = new Map();
@@ -2292,7 +2293,7 @@ const EmployeeRequests = () => {
               {infoCard('Personal Information', User, 'bg-blue-100 text-blue-700', [
                 { label: 'Phone', value: selectedUser?.phoneNumber || selectedUser?.phone, Icon: Phone },
                 { label: 'Date of Birth', value: selectedUser?.dob, Icon: Calendar },
-                { label: 'Gender', value: selectedUser?.gender, Icon: User },
+                { label: 'Gender', value: normalizeGender(selectedUser?.gender), Icon: User },
                 { label: 'Blood Group', value: selectedUser?.bloodGroup, Icon: Droplet },
               ])}
               {infoCard('Professional Details', Briefcase, 'bg-blue-100 text-blue-700', [
@@ -3432,7 +3433,7 @@ const EmployeeRequests = () => {
                   {[
                     { icon: Phone, label: 'Phone', value: selectedUser?.phoneNumber || selectedUser?.phone },
                     { icon: Calendar, label: 'Date of Birth', value: selectedUser?.dob },
-                    { icon: User, label: 'Gender', value: selectedUser?.gender },
+                    { icon: User, label: 'Gender', value: normalizeGender(selectedUser?.gender) },
                     { icon: Droplet, label: 'Blood Group', value: selectedUser?.bloodGroup }
                   ].map((item, idx) => (
                     <div key={idx} className="flex min-w-0 items-center gap-2.5 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5">

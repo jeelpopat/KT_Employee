@@ -76,6 +76,10 @@ export const ALL_EMPLOYEE_ROLES = Object.values(EMPLOYEE_DEPARTMENTS_ROLES).flat
 // Standard blood groups and genders for HRMS onboarding & profiles
 export const ALL_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 export const ALL_GENDERS = ['Male', 'Female', 'Other'];
+export const normalizeGender = (value) => {
+  const normalizedValue = String(value || '').trim().toLowerCase();
+  return ALL_GENDERS.find((gender) => gender.toLowerCase() === normalizedValue) || String(value || '').trim();
+};
 
 /**
  * Given a role or designation name, finds the corresponding department
