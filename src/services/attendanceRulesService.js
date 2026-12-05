@@ -1,5 +1,8 @@
 import api from "../api/axios.js";
-import { normalizeAttendanceRules } from "../utils/attendanceRules.js";
+import {
+  DEFAULT_ATTENDANCE_RULES,
+  normalizeAttendanceRules,
+} from "../utils/attendanceRules.js";
 
 const extractSettings = (payload) => {
   const settings = payload?.settings ||
@@ -26,10 +29,20 @@ export const getOfficeAttendanceSettings = async () => {
 };
 
 export const getAttendanceRules = async () => {
+  const { attendanceRules } = await getAttendanceRulesConfiguration();
+  return attendanceRules;
+};
+
+export const getAttendanceRulesConfiguration = async () => {
   const settings = await getOfficeAttendanceSettings();
   const rules = normalizeAttendanceRules(settings);
   if (!rules) throw new Error("Attendance rules are missing from office settings.");
-  return rules;
+
+  return {
+    attendanceRules: rules,
+    defaultAttendanceRules:
+      normalizeAttendanceRules(settings.defaultAttendanceRules) || DEFAULT_ATTENDANCE_RULES,
+  };
 };
 
 export const saveAttendanceRules = async (rules) => {

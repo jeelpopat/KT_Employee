@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   classifyCheckInTime,
   classifyCheckInTimeWithDefaults,
+  DEFAULT_ATTENDANCE_RULES,
   normalizeAttendanceRules,
   validateAttendanceRules,
 } from "../src/utils/attendanceRules.js";
@@ -14,6 +15,16 @@ const legacySettings = {
   absentAfter: "12:00",
 };
 const rules = normalizeAttendanceRules(legacySettings);
+
+assert.deepEqual(normalizeAttendanceRules({}), DEFAULT_ATTENDANCE_RULES);
+assert.deepEqual(
+  normalizeAttendanceRules({ workStartTime: "09:30" }),
+  {
+    ...DEFAULT_ATTENDANCE_RULES,
+    officeStartTime: "09:30",
+  },
+  "Missing server fields are filled with defaults while saved values are retained."
+);
 
 assert.deepEqual(rules, {
   officeStartTime: "09:30",

@@ -18,6 +18,7 @@ import {
   Mail,
   Shield,
   Settings,
+  RotateCcw,
 } from "lucide-react";
 import Modal from "../../components/common/Modal";
 import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
@@ -743,7 +744,12 @@ const mapRequest = (item, index) => {
 
 export default function CheckInRequest() {
   const { user: contextUser, userRole } = useApp();
-  const { attendanceRules, attendanceRulesError, refreshAttendanceRules } = useAttendanceRules();
+  const {
+    attendanceRules,
+    defaultAttendanceRules,
+    attendanceRulesError,
+    refreshAttendanceRules,
+  } = useAttendanceRules();
   const [showAttendanceRules, setShowAttendanceRules] = useState(false);
   const [attendanceRulesDraft, setAttendanceRulesDraft] = useState(DEFAULT_ATTENDANCE_RULES);
   const [savingAttendanceRules, setSavingAttendanceRules] = useState(false);
@@ -788,6 +794,23 @@ export default function CheckInRequest() {
     } catch (saveError) {
       console.error("Failed to save attendance rules:", saveError);
       setAttendanceRulesFormError(saveError.message || "Attendance rules could not be saved.");
+    } finally {
+      setSavingAttendanceRules(false);
+    }
+  };
+
+  const handleResetAttendanceRules = async () => {
+    setSavingAttendanceRules(true);
+    setAttendanceRulesFormError("");
+    setAttendanceRulesSaveMessage("");
+    try {
+      const savedRules = await saveAttendanceRules(defaultAttendanceRules);
+      setAttendanceRulesDraft(savedRules);
+      setAttendanceRulesSaveMessage("Attendance rules reset to defaults and saved.");
+      window.dispatchEvent(new Event("attendance-rules-updated"));
+    } catch (resetError) {
+      console.error("Failed to reset attendance rules:", resetError);
+      setAttendanceRulesFormError(resetError.message || "Attendance rules could not be reset.");
     } finally {
       setSavingAttendanceRules(false);
     }
@@ -1690,24 +1713,35 @@ export default function CheckInRequest() {
           size="lg"
           closeOnBackdrop={!savingAttendanceRules}
           footer={
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => setShowAttendanceRules(false)}
+                onClick={handleResetAttendanceRules}
                 disabled={savingAttendanceRules}
-                className="h-9 px-3.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+                className="h-9 px-3.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
-                Close
+                <RotateCcw size={13} />
+                Reset to Defaults
               </button>
-              <button
-                type="button"
-                onClick={handleSaveAttendanceRules}
-                disabled={savingAttendanceRules}
-                className="h-9 px-4 text-xs font-medium text-white bg-[#034665] rounded-md hover:bg-[#02334a] disabled:opacity-50 inline-flex items-center gap-1.5"
-              >
-                {savingAttendanceRules ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 size={14} />}
-                Save Rules
-              </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAttendanceRules(false)}
+                  disabled={savingAttendanceRules}
+                  className="h-9 px-3.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAttendanceRules}
+                  disabled={savingAttendanceRules}
+                  className="h-9 px-4 text-xs font-medium text-white bg-[#034665] rounded-md hover:bg-[#02334a] disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  {savingAttendanceRules ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 size={14} />}
+                  Save Rules
+                </button>
+              </div>
             </div>
           }
         >

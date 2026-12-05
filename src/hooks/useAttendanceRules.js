@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { getAttendanceRules } from "../services/attendanceRulesService.js";
+import { getAttendanceRulesConfiguration } from "../services/attendanceRulesService.js";
+import { DEFAULT_ATTENDANCE_RULES } from "../utils/attendanceRules.js";
 
 export const useAttendanceRules = () => {
   const [attendanceRules, setAttendanceRules] = useState(null);
+  const [defaultAttendanceRules, setDefaultAttendanceRules] = useState(DEFAULT_ATTENDANCE_RULES);
   const [attendanceRulesError, setAttendanceRulesError] = useState("");
 
   const refreshAttendanceRules = useCallback(async () => {
     try {
-      const rules = await getAttendanceRules();
-      setAttendanceRules(rules);
+      const configuration = await getAttendanceRulesConfiguration();
+      setAttendanceRules(configuration.attendanceRules);
+      setDefaultAttendanceRules(configuration.defaultAttendanceRules);
       setAttendanceRulesError("");
-      return rules;
+      return configuration.attendanceRules;
     } catch (error) {
       console.error("Failed to load attendance rules:", error);
       setAttendanceRulesError(error.message || "Could not load attendance rules.");
@@ -30,6 +33,7 @@ export const useAttendanceRules = () => {
 
   return {
     attendanceRules,
+    defaultAttendanceRules,
     attendanceRulesError,
     refreshAttendanceRules,
   };

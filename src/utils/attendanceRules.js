@@ -38,17 +38,26 @@ export const normalizeAttendanceRules = (settings) => {
     const minutes = minutesFromTime(value);
     return minutes === null ? "" : timeFromMinutes(minutes);
   };
-  const officeStartTime = normalizedTime(rules.officeStartTime || rules.workStartTime);
-  const presentUntil = normalizedTime(rules.presentUntil || rules.lateAfter);
+  const officeStartTime = normalizedTime(rules.officeStartTime || rules.workStartTime) ||
+    DEFAULT_ATTENDANCE_RULES.officeStartTime;
+  const presentUntil = normalizedTime(rules.presentUntil || rules.lateAfter) ||
+    DEFAULT_ATTENDANCE_RULES.presentUntil;
   const legacyLateAfter = minutesFromTime(rules.lateAfter);
 
   return {
     officeStartTime,
     presentUntil,
-    lateFrom: normalizedTime(rules.lateFrom) || (legacyLateAfter === null ? "" : timeFromMinutes(legacyLateAfter + 1)),
-    halfDayFrom: normalizedTime(rules.halfDayFrom || rules.halfDayAfter),
-    absentFrom: normalizedTime(rules.absentFrom || rules.absentAfter),
-    noCheckInAbsentTime: normalizedTime(rules.noCheckInAbsentTime || rules.absentFrom || rules.absentAfter),
+    lateFrom: normalizedTime(rules.lateFrom) ||
+      (legacyLateAfter === null
+        ? DEFAULT_ATTENDANCE_RULES.lateFrom
+        : timeFromMinutes(legacyLateAfter + 1)),
+    halfDayFrom: normalizedTime(rules.halfDayFrom || rules.halfDayAfter) ||
+      DEFAULT_ATTENDANCE_RULES.halfDayFrom,
+    absentFrom: normalizedTime(rules.absentFrom || rules.absentAfter) ||
+      DEFAULT_ATTENDANCE_RULES.absentFrom,
+    noCheckInAbsentTime: normalizedTime(
+      rules.noCheckInAbsentTime || rules.absentFrom || rules.absentAfter
+    ) || DEFAULT_ATTENDANCE_RULES.noCheckInAbsentTime,
   };
 };
 
