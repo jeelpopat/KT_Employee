@@ -7,6 +7,16 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     proxy: {
+      '/api': {
+        target: 'https://api.kevalontechnology.com',
+        changeOrigin: true,
+        secure: true,
+        configure(proxy) {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.setHeader('Origin', 'https://crm.kevalontechnology.com');
+          });
+        }
+      },
       '/cld-api': {
         target: 'https://api.cloudinary.com',
         changeOrigin: true,

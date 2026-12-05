@@ -3,7 +3,10 @@ const configuredApiBaseUrl =
   (typeof process !== 'undefined' && process.env?.REACT_APP_API_BASE_URL) ||
   '';
 
-export const BASE_URL = configuredApiBaseUrl.replace(/\/$/, '') || 'https://api.kevalontechnology.com';
+export const BASE_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env?.DEV)
+    ? ''
+    : (configuredApiBaseUrl.replace(/\/$/, '') || 'https://api.kevalontechnology.com');
 export const API_BASE_URL = BASE_URL;
 
 /**
