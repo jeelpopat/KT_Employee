@@ -71,6 +71,7 @@ const DeductionMasterView = lazy(() => import('./components/deductions/Deduction
 const EmployeeDeductionsView = lazy(() => import('./components/deductions/EmployeeDeductionsView.jsx').then(m => ({ default: m.EmployeeDeductionsView || m.default })));
 const DeductionReportsView = lazy(() => import('./components/deductions/DeductionReportsView.jsx').then(m => ({ default: m.DeductionReportsView || m.default })));
 const AppraisalView = lazy(() => import('./components/appraisal/AppraisalView.jsx').then(m => ({ default: m.AppraisalView || m.default })));
+const ShiftWfhView = lazy(() => import('./components/shift-wfh/ShiftWfhView.jsx').then(m => ({ default: m.ShiftWfhView || m.default })));
 
 const MainLayout = ({ handleSignOut }) => {
   const {
@@ -297,6 +298,19 @@ const MainLayout = ({ handleSignOut }) => {
             }
           />
         );
+      case 'shift-dashboard':
+      case 'shift-master':
+      case 'shift-assignments':
+      case 'shift-rotations':
+      case 'shift-change-requests':
+      case 'wfh-dashboard':
+      case 'wfh-requests':
+      case 'wfh-policies':
+      case 'wfh-calendar':
+      case 'shift-wfh-reports':
+      case 'shift-wfh-exceptions':
+      case 'shift-wfh-history':
+        return <ShiftWfhView initialTab={currentTab} />;
       case 'user-guide': return <UserGuideView />;
 
       default: return (userRole === 'admin' || userRole === 'hr') ? <AdminDashboardView /> : <DashboardView />;

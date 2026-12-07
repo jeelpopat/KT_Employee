@@ -220,4 +220,22 @@ api.interceptors.request.use((config) => {
   return Promise.reject(error);
 });
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      try {
+        localStorage.removeItem('auth_token');
+        localStorage.removeItem('token');
+        localStorage.removeItem('auth_user');
+      } catch {}
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.dispatchEvent(new CustomEvent('app_session_expired'));
+        window.location.replace('/');
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
 export default api;

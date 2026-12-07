@@ -470,6 +470,23 @@ export const Sidebar = ({ onSignOut }) => {
       ]
     },
     {
+      title: "SHIFT & WFH MANAGEMENT",
+      items: [
+        { tab: 'shift-dashboard', label: 'Shift Dashboard', icon: CheckInsIcon },
+        { tab: 'shift-master', label: 'Shift Master', icon: AdjustmentsIcon },
+        { tab: 'shift-assignments', label: 'Shift Assignments', icon: TeamMembersIcon },
+        { tab: 'shift-rotations', label: 'Shift Rotations', icon: ArrowLeftRight },
+        { tab: 'shift-change-requests', label: 'Shift Change Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-dashboard', label: 'WFH Dashboard', icon: HolidaysIcon },
+        { tab: 'wfh-requests', label: 'WFH Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-policies', label: 'WFH Policy', icon: BookOpen },
+        { tab: 'wfh-calendar', label: 'WFH Calendar', icon: CalendarDays },
+        { tab: 'shift-wfh-reports', label: 'Reports', icon: PerformanceIcon },
+        { tab: 'shift-wfh-exceptions', label: 'Exceptions', icon: AdjustmentsIcon },
+        { tab: 'shift-wfh-history', label: 'History & Audit', icon: AuditLogsIcon },
+      ]
+    },
+    {
       title: "PEOPLE AND ORGANIZATION",
       items: [
         { tab: 'admin-employees', label: 'Employee', icon: EmployeeIcon },
@@ -554,6 +571,23 @@ export const Sidebar = ({ onSignOut }) => {
       ]
     },
     {
+      title: "SHIFT & WFH MANAGEMENT",
+      items: [
+        { tab: 'shift-dashboard', label: 'Shift Dashboard', icon: CheckInsIcon },
+        { tab: 'shift-master', label: 'Shift Master', icon: AdjustmentsIcon },
+        { tab: 'shift-assignments', label: 'Shift Assignments', icon: TeamMembersIcon },
+        { tab: 'shift-rotations', label: 'Shift Rotations', icon: ArrowLeftRight },
+        { tab: 'shift-change-requests', label: 'Shift Change Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-dashboard', label: 'WFH Dashboard', icon: HolidaysIcon },
+        { tab: 'wfh-requests', label: 'WFH Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-policies', label: 'WFH Policy', icon: BookOpen },
+        { tab: 'wfh-calendar', label: 'WFH Calendar', icon: CalendarDays },
+        { tab: 'shift-wfh-reports', label: 'Reports', icon: PerformanceIcon },
+        { tab: 'shift-wfh-exceptions', label: 'Exceptions', icon: AdjustmentsIcon },
+        { tab: 'shift-wfh-history', label: 'History', icon: AuditLogsIcon },
+      ]
+    },
+    {
       title: "PEOPLE AND ORGANIZATION",
       items: [
         { tab: 'admin-employees', label: 'Employees', icon: EmployeeIcon },
@@ -627,6 +661,19 @@ export const Sidebar = ({ onSignOut }) => {
         { tab: 'daily-follow-up', label: 'Daily Follow-Up', icon: CheckInsIcon },
         { tab: 'team-members', label: 'Team Members', icon: TeamMembersIcon },
         { tab: 'employees', label: 'Employees', icon: EmployeeIcon },
+      ]
+    },
+    {
+      title: "SHIFT & WFH MANAGEMENT",
+      items: [
+        { tab: 'shift-dashboard', label: 'Team Shift Dashboard', icon: CheckInsIcon },
+        { tab: 'shift-assignments', label: 'Team Shift Schedule', icon: TeamMembersIcon },
+        { tab: 'shift-change-requests', label: 'Shift Change Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-requests', label: 'Team WFH Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-dashboard', label: 'WFH Approvals', icon: HolidaysIcon },
+        { tab: 'wfh-calendar', label: 'Team WFH Calendar', icon: CalendarDays },
+        { tab: 'shift-wfh-reports', label: 'Team Reports', icon: PerformanceIcon },
+        { tab: 'shift-wfh-exceptions', label: 'Team Exceptions', icon: AdjustmentsIcon },
       ]
     },
     {
@@ -705,6 +752,19 @@ export const Sidebar = ({ onSignOut }) => {
         { tab: 'holiday', label: 'Holidays', icon: HolidaysIcon },
         { tab: 'team-members', label: 'Team Members', icon: TeamMembersIcon },
         { tab: 'employees', label: 'Employees', icon: EmployeeIcon },
+      ]
+    },
+    {
+      title: "SHIFT & WFH",
+      items: [
+        { tab: 'shift-dashboard', label: 'My Shift', icon: CheckInsIcon },
+        { tab: 'shift-assignments', label: 'My Shift Schedule', icon: CalendarDays },
+        { tab: 'shift-change-requests', label: 'My Shift Change Requests', icon: LeaveRequestsIcon },
+        { tab: 'wfh-dashboard', label: 'My WFH Dashboard', icon: HolidaysIcon },
+        { tab: 'wfh-requests', label: 'Apply / My WFH', icon: LeaveRequestsIcon },
+        { tab: 'wfh-calendar', label: 'My WFH Calendar', icon: CalendarDays },
+        { tab: 'wfh-policies', label: 'WFH Policy', icon: BookOpen },
+        { tab: 'shift-wfh-exceptions', label: 'My Attendance Exceptions', icon: AdjustmentsIcon },
       ]
     },
     {
