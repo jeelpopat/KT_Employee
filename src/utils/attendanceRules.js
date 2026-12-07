@@ -6,7 +6,7 @@ export const DEFAULT_ATTENDANCE_RULES = {
   lateFrom: "10:11",
   halfDayFrom: "10:30",
   absentFrom: "15:00",
-  noCheckInAbsentTime: "15:00",
+  noCheckInAbsentTime: "15:01",
 };
 
 const minutesFromTime = (value) => {
@@ -82,14 +82,16 @@ export const validateAttendanceRules = (rules) => {
   const lateFrom = minutesFromTime(rules.lateFrom);
   const halfDayFrom = minutesFromTime(rules.halfDayFrom);
   const absentFrom = minutesFromTime(rules.absentFrom);
+  const noCheckInAbsentTime = minutesFromTime(rules.noCheckInAbsentTime);
 
   if (
     officeStart > presentUntil ||
     presentUntil + 1 !== lateFrom ||
     lateFrom >= halfDayFrom ||
-    halfDayFrom >= absentFrom
+    halfDayFrom >= absentFrom ||
+    absentFrom >= noCheckInAbsentTime
   ) {
-    return "Set Office Start, Present Until, Late From, Half Day From, and Absent From in chronological order. Late From must be one minute after Present Until.";
+    return "Set all attendance times in chronological order. Late From must be one minute after Present Until.";
   }
 
   return "";

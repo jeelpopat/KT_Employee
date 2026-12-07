@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import api from "../src/api/axios.js";
 import {
   classifyCheckInTime,
   classifyCheckInTimeWithDefaults,
@@ -6,6 +7,7 @@ import {
   normalizeAttendanceRules,
   validateAttendanceRules,
 } from "../src/utils/attendanceRules.js";
+import { getAttendanceRulesConfiguration } from "../src/services/attendanceRulesService.js";
 import { deriveAttendanceStatus } from "../src/utils/timelineUtils.js";
 
 const legacySettings = {
@@ -17,6 +19,33 @@ const legacySettings = {
 const rules = normalizeAttendanceRules(legacySettings);
 
 assert.deepEqual(normalizeAttendanceRules({}), DEFAULT_ATTENDANCE_RULES);
+assert.equal(validateAttendanceRules(DEFAULT_ATTENDANCE_RULES), "");
+assert.notEqual(
+  validateAttendanceRules({ ...DEFAULT_ATTENDANCE_RULES, noCheckInAbsentTime: "15:00" }),
+  "",
+  "No Check-in Absent Time must be later than Absent From."
+);
+api.defaults.adapter = async (config) => ({
+  data: {
+    settings: {
+      attendanceRules: DEFAULT_ATTENDANCE_RULES,
+      defaultAttendanceRules: {
+        ...DEFAULT_ATTENDANCE_RULES,
+        noCheckInAbsentTime: "15:00",
+      },
+    },
+  },
+  status: 200,
+  statusText: "OK",
+  headers: {},
+  config,
+});
+const configuration = await getAttendanceRulesConfiguration();
+assert.deepEqual(
+  configuration.defaultAttendanceRules,
+  DEFAULT_ATTENDANCE_RULES,
+  "Invalid server defaults fall back to valid application defaults."
+);
 assert.deepEqual(
   normalizeAttendanceRules({ workStartTime: "09:30" }),
   {

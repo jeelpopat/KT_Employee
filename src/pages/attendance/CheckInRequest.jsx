@@ -809,11 +809,13 @@ export default function CheckInRequest() {
   };
 
   const handleResetAttendanceRules = async () => {
+    const resetRules = defaultAttendanceRules;
+    setAttendanceRulesDraft(resetRules);
     setSavingAttendanceRules(true);
     setAttendanceRulesFormError("");
     setAttendanceRulesSaveMessage("");
     try {
-      const savedRules = await saveAttendanceRules(defaultAttendanceRules);
+      const savedRules = await saveAttendanceRules(resetRules);
       setAttendanceRulesDraft(savedRules);
       setAttendanceRulesSaveMessage("Attendance rules reset to defaults and saved.");
       window.dispatchEvent(new Event("attendance-rules-updated"));
