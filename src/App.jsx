@@ -310,7 +310,7 @@ const MainLayout = ({ handleSignOut }) => {
       case 'shift-wfh-reports':
       case 'shift-wfh-exceptions':
       case 'shift-wfh-history':
-        return <ShiftWfhView initialTab={currentTab} />;
+        return <ShiftWfhView key={currentTab} initialTab={currentTab} />;
       case 'user-guide': return <UserGuideView />;
 
       default: return (userRole === 'admin' || userRole === 'hr') ? <AdminDashboardView /> : <DashboardView />;

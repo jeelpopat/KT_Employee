@@ -1,191 +1,143 @@
-# Shift Management & WFH API Contract
+# Shift Management and WFH frontend integration
 
-The frontend uses the existing Axios client and authentication token. Set `VITE_API_BASE_URL` to the backend API origin. The existing development convention uses same-origin `/api` routes.
+The Shift/WFH pages use the shared authenticated Axios client. It adds
+`Authorization: Bearer <accessToken>` to protected requests. Set either
+`VITE_API_BASE_URL` or `NEXT_PUBLIC_API_BASE_URL` to the backend origin or API
+base URL; for example `http://localhost:5000/api`. The client normalizes an
+optional trailing `/api` because application endpoints include that prefix.
+Without an override, Vite development uses the existing `/api` proxy.
 
-## Authorization
-
-- `admin`: company-wide configuration, assignments, approvals, reports, history and audit
-- `hr`: authorized HR operations and WFH policy management
-- `team_leader`: only the mapped team's records and authorized approval actions
-- `employee`: only the authenticated employee's records
-
-The backend must enforce role and record scope. The frontend role checks are presentation guards only.
-
-## Standard response shape
-
-Mutation responses may use `{ data: ... }`, `{ success: true, data: ... }`, or the direct resource. List responses should use one of:
-
-- `{ data: [...] }`
-- `{ items: [...] }`
-- `{ records: [...] }`
-- `{ results: [...] }`
-- A direct array
-
-Mutations should return the saved resource or `{ success: true, data: { ... } }`.
-
-## Shift endpoints
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/shifts/dashboard` | Shift dashboard metrics |
-| GET | `/api/shifts` | Shift list |
-| POST | `/api/shifts` | Create shift |
-| GET | `/api/shifts/:id` | Shift detail |
-| PUT | `/api/shifts/:id` | Update shift configuration |
-| PATCH | `/api/shifts/:id/status` | Activate/deactivate shift |
-| GET | `/api/shifts/:id/history` | Configuration history |
-| GET | `/api/shift-history` | Company/authorized shift history |
-
-Create/update shift payload:
+The standard response envelope is:
 
 ```json
 {
-  "name": "Night Shift",
-  "code": "NS-01",
-  "description": "Optional",
-  "shiftType": "Night",
-  "startTime": "22:00",
-  "endTime": "06:00",
-  "breakDuration": 60,
-  "workingHours": 8,
-  "minimumWorkingHours": 7,
-  "gracePeriod": 15,
-  "weeklyOffs": ["Saturday", "Sunday"],
-  "timezone": "Asia/Kolkata",
-  "effectiveFrom": "2026-12-01",
-  "status": "active"
+  "success": true,
+  "message": "Operation completed successfully",
+  "data": {},
+  "pagination": null
 }
 ```
 
-## Assignment and rotation endpoints
+List responses may place the list in `data`, `items`, `records`, or `results`.
+The UI sends `page` and `limit` on list requests and follows pagination
+metadata when provided. API errors are surfaced with specific handling for
+401, 403, 409, and 400 responses.
+
+## Authorization and record scope
+
+- `admin` and `hr` see administrative Shift/WFH tools according to backend role
+  permissions.
+- `team_leader` views and approves only the assigned team's records.
+- `employee` views only self-service records.
+- Employee requests never include `employeeId`; the backend derives the user
+  from the bearer token. Team views also rely on backend team scoping rather
+  than client-supplied employee or team filters.
+- Frontend controls and route checks are presentation safeguards only. The
+  backend must enforce authorization and record ownership on every endpoint.
+
+## Shifts
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/shift-assignments` | Authorized assignment list |
+| GET | `/api/shifts` | Role-scoped shift list |
+| POST | `/api/shifts` | Create shift |
+| GET | `/api/shifts/:id` | Shift details |
+| PUT | `/api/shifts/:id` | Update shift |
+| PATCH | `/api/shifts/:id/status` | Activate/deactivate shift |
+| GET | `/api/shifts/:id/history` | Shift configuration history |
+
+Shift create/update payloads include `name`, `code`, `shiftType`,
+`startTime`, `endTime`, `crossesMidnight`, `breakDuration`, `workingHours`,
+`minimumWorkingHours`, `gracePeriod`, `timezone`, and `effectiveFrom`.
+Dates are submitted in UTC and displayed in `Asia/Kolkata`.
+
+## Assignments and rotations
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/shift-assignments` | Role-scoped current assignments |
 | POST | `/api/shift-assignments` | Assign one employee |
-| POST | `/api/shift-assignments/bulk` | Assign multiple employees |
-| GET | `/api/shift-assignments/history/:employeeId` | Employee assignment history |
-| GET | `/api/shift-assignments/history` | Authorized assignment history |
-| GET | `/api/shift-rotations` | Rotation list |
+| POST | `/api/shift-assignments/bulk` | Bulk assignment (confirmed in UI) |
+| GET | `/api/shift-assignments/:id` | Assignment details |
+| PUT | `/api/shift-assignments/:id` | Update assignment |
+| GET | `/api/shift-assignments/employee/:employeeId` | Employee assignment list (not used by self-service) |
+| GET | `/api/shift-assignments/history` | Role-scoped assignment history |
+| GET | `/api/shift-rotations` | List rotations |
 | POST | `/api/shift-rotations` | Create rotation |
 | PUT | `/api/shift-rotations/:id` | Update rotation |
-| POST | `/api/shift-rotations/preview` | Preview rotation calendar |
+| POST | `/api/shift-rotations/:id/preview` | Preview a rotation |
+| POST | `/api/shift-rotations/:id/assign` | Assign a rotation |
 
-Bulk assignment payload:
-
-```json
-{
-  "employeeIds": ["employee-id-1", "employee-id-2"],
-  "shiftId": "shift-id",
-  "assignmentType": "permanent",
-  "effectiveFrom": "2026-12-01",
-  "effectiveTo": "2027-01-31",
-  "reason": "Operational requirement"
-}
-```
-
-The backend must reject inactive employees, unknown shifts, overlapping primary assignments and expired active assignments.
+Bulk payloads include `employeeIds`, `shiftId`, `assignmentType`,
+`effectiveFrom`, `effectiveTo`, `assignmentReason`, and `confirmed: true`.
+Single assignment payloads use `employeeId` instead of `employeeIds`.
+Temporary assignments use the temporary assignment type and/or an
+`effectiveTo` date as supported by backend validation.
 
 ## Shift change requests
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/shift-change-requests` | Authorized requests |
-| POST | `/api/shift-change-requests` | Employee application |
-| PATCH | `/api/shift-change-requests/:id/action` | Approve/reject/reassign/clarify |
-| POST | `/api/shift-change-requests/:id/withdraw` | Withdraw eligible request |
+| GET | `/api/shift-change-requests` | Role-scoped requests |
+| POST | `/api/shift-change-requests` | Submit a self-service request |
+| GET | `/api/shift-change-requests/:id` | Request details and history |
+| PATCH | `/api/shift-change-requests/:id/approve` | Approve |
+| PATCH | `/api/shift-change-requests/:id/reject` | Reject (reason required) |
+| PATCH | `/api/shift-change-requests/:id/cancel` | Cancel (reason required) |
 
-Action payload:
-
-```json
-{
-  "action": "approve",
-  "remarks": "Approved",
-  "reassignTo": null
-}
-```
-
-## WFH endpoints
+## WFH requests and approvals
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/wfh/dashboard` | Dashboard metrics |
-| GET | `/api/wfh/requests` | Authorized WFH requests |
-| GET | `/api/wfh/requests/:id` | Request detail |
-| POST | `/api/wfh/requests` | Create request (`multipart/form-data`) |
-| PATCH | `/api/wfh/requests/:id/action` | Approval workflow action |
-| POST | `/api/wfh/requests/:id/withdraw` | Withdraw request |
-| POST | `/api/wfh/requests/:id/cancel` | Cancel approved WFH |
-| GET | `/api/wfh/history` | Authorized history |
-| GET | `/api/wfh/calendar` | Role-scoped WFH calendar |
+| GET | `/api/wfh/requests` | Role-scoped requests |
+| POST | `/api/wfh/requests` | Submit WFH request |
+| GET | `/api/wfh/requests/:id` | Request details and approval history |
+| PATCH | `/api/wfh/requests/:id/approve` | Current approver approves |
+| PATCH | `/api/wfh/requests/:id/reject` | Reject (reason required) |
+| PATCH | `/api/wfh/requests/:id/clarification` | Request clarification (reason required) |
+| PATCH | `/api/wfh/requests/:id/withdraw` | Withdraw eligible request |
+| PATCH | `/api/wfh/requests/:id/cancel` | Cancel eligible request (reason required) |
 
-WFH form fields:
-
-- `startDate`
-- `endDate`
-- `durationType`: `full_day` or `half_day`
-- `half`: `first` or `second`
-- `reason`
-- `attachment`: optional file
-
-Backend policy validation is mandatory. The frontend must not determine eligibility.
-
-Approval action payload:
+Submission payload:
 
 ```json
 {
-  "action": "reject",
-  "remarks": "Coverage is not sufficient.",
-  "reassignTo": null
+  "startDate": "2026-12-10",
+  "endDate": "2026-12-10",
+  "duration": "full-day",
+  "reason": "Project delivery work",
+  "attachments": [],
+  "workLocation": "Home"
 }
 ```
 
-`remarks` is mandatory when `action` is `reject`.
+`duration` accepts `full-day`, `first-half`, or `second-half`. The Team Leader
+acts at the first approval stage and HR at the final stage. The UI shows the
+current approver and approval history when returned by the API, and only
+offers approval actions to the current stage. Approval actions are available
+only while the request is actionable. Approved WFH is displayed separately
+from Present attendance and never changes attendance status in the frontend.
 
-## Policy endpoints
+## WFH policies
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/wfh/policies` | Authorized policies |
-| GET | `/api/wfh/policies/:id` | Policy detail |
+| GET | `/api/wfh/policies` | List applicable/authorized policies |
 | POST | `/api/wfh/policies` | Create policy |
+| GET | `/api/wfh/policies/:id` | Policy details |
 | PUT | `/api/wfh/policies/:id` | Update policy |
+| PATCH | `/api/wfh/policies/:id/status` | Activate/deactivate policy |
 
-Policy payload:
+Policy eligibility and allowance are always validated by the backend.
 
-```json
-{
-  "name": "Standard WFH",
-  "eligibleEmployees": [],
-  "eligibleDepartments": [],
-  "eligibleDesignations": [],
-  "maximumWfhDays": 12,
-  "fullDayRules": {},
-  "halfDayRules": {},
-  "attachmentRequired": false,
-  "approvalHierarchy": ["team_leader", "hr"],
-  "weeklyOffRules": {},
-  "holidayRules": {},
-  "editingRules": {},
-  "cancellationRules": {},
-  "effectiveDate": "2026-12-01",
-  "status": "active"
-}
-```
-
-## Exceptions and reports
+## Dashboard, exceptions, reports, and audit
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/wfh-exceptions` | Role-scoped exceptions |
-| PATCH | `/api/wfh-exceptions/:id/resolve` | Resolve exception with history |
-| GET | `/api/shift-reports` | Shift reports |
-| GET | `/api/wfh-reports` | WFH reports |
+| GET | `/api/shift-wfh/dashboard` | Role-scoped Shift/WFH dashboard |
+| GET | `/api/shift-wfh/exceptions` | Role-scoped attendance exceptions |
+| PATCH | `/api/shift-wfh/exceptions/:id/resolve` | Resolve exception |
+| GET | `/api/shift-wfh/reports` | Role-scoped reports |
+| GET | `/api/shift-wfh/audit-logs` | Authorized audit history |
 
-## Environment
-
-```env
-VITE_API_BASE_URL=https://your-backend-domain.com/api
-```
-
-In Vite development, same-origin `/api` routes are preferred. The frontend must not silently enable mock production data.
+The frontend does not modify existing Attendance APIs.
