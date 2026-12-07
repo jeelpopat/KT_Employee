@@ -2,6 +2,32 @@ import api from '../api/axios.js';
 
 const ok = (response) => response?.data?.data ?? response?.data ?? {};
 
+const toIsoDateTime = (value) => {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid appraisal date: ${value}`);
+  }
+  return date.toISOString();
+};
+
+export const buildAppraisalCyclePayload = (form) => {
+  const {
+    teamLeadDeadline,
+    hrDeadline,
+    adminDeadline,
+    ...cycle
+  } = form;
+
+  const payload = { ...cycle };
+  for (const field of ['startDate', 'endDate', 'selfAssessmentDeadline', 'publicationDeadline']) {
+    if (payload[field]) payload[field] = toIsoDateTime(payload[field]);
+  }
+  if (teamLeadDeadline) payload.teamLeadReviewDeadline = toIsoDateTime(teamLeadDeadline);
+  if (hrDeadline) payload.hrReviewDeadline = toIsoDateTime(hrDeadline);
+  if (adminDeadline) payload.adminApprovalDeadline = toIsoDateTime(adminDeadline);
+  return payload;
+};
+
 export const getAppraisalErrorMessage = (error) => {
   const status = error?.response?.status;
   const responseData = error?.response?.data;
@@ -34,8 +60,8 @@ export const appraisalApi = {
   dashboard: async () => ok(await api.get('/api/appraisals/dashboard', { ttl: 0 })),
   listCycles: async (params = {}) => ok(await api.get('/api/appraisals/cycles', { params, ttl: 0 })),
   getCycle: async (id) => ok(await api.get(`/api/appraisals/cycles/${id}`, { ttl: 0 })),
-  createCycle: (payload) => api.post('/api/appraisals/cycles', payload),
-  updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${id}`, payload),
+  createCycle: (payload) => api.post('/api/appraisals/cycles', buildAppraisalCyclePayload(payload)),
+  updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${id}`, buildAppraisalCyclePayload(payload)),
   activateCycle: (id) => api.post(`/api/appraisals/cycles/${id}/activate`),
   closeCycle: (id) => api.post(`/api/appraisals/cycles/${id}/close`),
   archiveCycle: (id) => api.post(`/api/appraisals/cycles/${id}/archive`),

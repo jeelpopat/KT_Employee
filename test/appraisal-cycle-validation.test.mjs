@@ -3,7 +3,11 @@ import {
   APPRAISAL_CYCLE_FIELDS,
   validateAppraisalCycle,
 } from '../src/utils/appraisalCycleValidation.js';
-import { getAppraisalErrorMessage } from '../src/services/appraisalService.js';
+import api from '../src/api/axios.js';
+import {
+  appraisalApi,
+  getAppraisalErrorMessage,
+} from '../src/services/appraisalService.js';
 
 const validCycle = {
   name: 'Annual appraisal 2026',
@@ -66,5 +70,30 @@ assert.equal(
   }),
   'publicationDeadline: Required'
 );
+
+let createCycleRequest;
+api.defaults.adapter = async (config) => {
+  createCycleRequest = config;
+  return {
+    data: { success: true },
+    status: 201,
+    statusText: 'Created',
+    headers: {},
+    config,
+  };
+};
+await appraisalApi.createCycle({ ...validCycle, status: 'Draft' });
+const createCycleBody = typeof createCycleRequest.data === 'string'
+  ? JSON.parse(createCycleRequest.data)
+  : createCycleRequest.data;
+assert.equal(createCycleRequest.url, '/api/appraisals/cycles');
+assert.equal(createCycleBody.startDate, '2026-12-01T00:00:00.000Z');
+assert.equal(createCycleBody.endDate, '2026-12-15T00:00:00.000Z');
+assert.equal(createCycleBody.teamLeadReviewDeadline, '2026-12-23T00:00:00.000Z');
+assert.equal(createCycleBody.hrReviewDeadline, '2026-12-24T00:00:00.000Z');
+assert.equal(createCycleBody.adminApprovalDeadline, '2026-12-25T00:00:00.000Z');
+assert.equal('teamLeadDeadline' in createCycleBody, false);
+assert.equal('hrDeadline' in createCycleBody, false);
+assert.equal('adminDeadline' in createCycleBody, false);
 
 console.log('Appraisal cycle validation and backend validation details pass.');
