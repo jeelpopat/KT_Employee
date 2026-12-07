@@ -4,12 +4,28 @@ const ok = (response) => response?.data?.data ?? response?.data ?? {};
 
 export const getAppraisalErrorMessage = (error) => {
   const status = error?.response?.status;
+  const responseData = error?.response?.data;
+  const validationDetails = responseData?.errors || responseData?.details || responseData?.validationErrors;
+  const detailMessage = Array.isArray(validationDetails)
+    ? validationDetails.map((item) => {
+      if (typeof item === 'string') return item;
+      const field = item?.field || item?.path;
+      const message = item?.message || item?.msg;
+      return field && message ? `${field}: ${message}` : message || '';
+    }).filter(Boolean).join('; ')
+    : validationDetails && typeof validationDetails === 'object'
+      ? Object.entries(validationDetails)
+        .map(([field, messages]) => `${field}: ${Array.isArray(messages) ? messages.join(', ') : messages}`)
+        .join('; ')
+      : '';
   if (!error?.response) return 'Backend unavailable or network/CORS failure. Check the API URL and server connectivity.';
   if (status === 401) return 'Session expired or authentication is invalid.';
   if (status === 403) return 'You do not have permission to perform this appraisal action.';
   if (status === 404) return 'The requested appraisal resource was not found.';
   if (status === 409) return error?.response?.data?.message || 'This record changed in another session. Refresh and try again.';
-  if (status === 422) return error?.response?.data?.message || 'The submitted appraisal data failed backend validation.';
+  if (status === 422 || status === 400) {
+    return detailMessage || responseData?.message || 'The submitted appraisal data failed backend validation.';
+  }
   if (status >= 500) return 'The appraisal service is currently unavailable. Please try again later.';
   return error?.response?.data?.message || error?.message || 'Could not complete the appraisal request.';
 };

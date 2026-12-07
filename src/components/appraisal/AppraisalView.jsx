@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import { appraisalApi, getAppraisalErrorMessage } from '../../services/appraisalService.js';
+import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
 import { showToast } from '../common/Toast.jsx';
 
 const criteria = [
@@ -44,6 +45,7 @@ export const AppraisalView = ({ initialTab }) => {
   const [reports, setReports] = useState({});
   const [search, setSearch] = useState('');
   const [showCycleForm, setShowCycleForm] = useState(false);
+  const [cycleFormErrors, setCycleFormErrors] = useState({});
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [cycleForm, setCycleForm] = useState({
     name: '', description: '', frequency: 'Yearly', startDate: '', endDate: '',
@@ -93,9 +95,11 @@ export const AppraisalView = ({ initialTab }) => {
       await action();
       showToast(message, 'success');
       await load(tab);
+      return true;
     } catch (requestError) {
       showToast(getAppraisalErrorMessage(requestError), 'error');
       setError(getAppraisalErrorMessage(requestError));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -103,16 +107,38 @@ export const AppraisalView = ({ initialTab }) => {
 
   const submitCycle = async (event) => {
     event.preventDefault();
-    if (!cycleForm.name || !cycleForm.startDate || !cycleForm.endDate) {
-      showToast('Cycle name, start date and end date are required.', 'error');
+    setError('');
+    const validationErrors = validateAppraisalCycle(cycleForm);
+    setCycleFormErrors(validationErrors);
+    if (Object.keys(validationErrors).length) {
       return;
     }
-    if (new Date(cycleForm.endDate) < new Date(cycleForm.startDate)) {
-      showToast('End date must be after the start date.', 'error');
-      return;
+    const saved = await runAction(
+      'Appraisal cycle saved as draft.',
+      () => appraisalApi.createCycle({
+        ...cycleForm,
+        name: cycleForm.name.trim(),
+        description: cycleForm.description.trim(),
+        status: 'Draft',
+      })
+    );
+    if (saved) {
+      setShowCycleForm(false);
+      setCycleFormErrors({});
     }
-    await runAction('Appraisal cycle saved as draft.', () => appraisalApi.createCycle({ ...cycleForm, status: 'Draft' }));
-    setShowCycleForm(false);
+  };
+
+  const handleCycleFormChange = (nextForm) => {
+    setCycleForm(nextForm);
+    if (Object.keys(cycleFormErrors).length) {
+      setCycleFormErrors(validateAppraisalCycle(nextForm));
+    }
+  };
+
+  const openCycleForm = () => {
+    setError('');
+    setCycleFormErrors({});
+    setShowCycleForm(true);
   };
 
   const openRecord = async (record) => {
@@ -201,12 +227,24 @@ export const AppraisalView = ({ initialTab }) => {
         <div className="space-y-4">
           {(isAdmin || isHr) && (
             <div className="flex justify-end">
-              <button type="button" onClick={() => setShowCycleForm(true)} className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800">
+              <button type="button" onClick={openCycleForm} className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800">
                 <Plus size={17} /> Create Cycle
               </button>
             </div>
           )}
-          {showCycleForm && <CycleForm form={cycleForm} setForm={setCycleForm} onSubmit={submitCycle} onCancel={() => setShowCycleForm(false)} />}
+          {showCycleForm && (
+            <CycleForm
+              form={cycleForm}
+              errors={cycleFormErrors}
+              setForm={handleCycleFormChange}
+              onSubmit={submitCycle}
+              onCancel={() => {
+                setShowCycleForm(false);
+                setCycleFormErrors({});
+              }}
+              submitting={loading}
+            />
+          )}
           {loading ? <Loading /> : (
             <DataTable
               rows={cycles.filter((row) => `${getName(row)} ${row.status || ''}`.toLowerCase().includes(search.toLowerCase()))}
@@ -292,28 +330,52 @@ const DataTable = ({ rows, columns, actions }) => (
   </div>
 );
 
-const CycleForm = ({ form, setForm, onSubmit, onCancel }) => (
-  <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+const CycleForm = ({ form, errors, setForm, onSubmit, onCancel, submitting }) => (
+  <form onSubmit={onSubmit} noValidate className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
     <div className="mb-4 flex items-center justify-between"><h2 className="font-bold text-slate-900">New Appraisal Cycle</h2><button type="button" onClick={onCancel} className="text-slate-400"><X size={19} /></button></div>
+    <p className="mb-3 text-xs text-slate-500"><span className="font-bold text-rose-600">*</span> Required. Review deadlines must follow this order: Self-assessment, Team Lead, HR, Admin, Publication. Description is optional.</p>
+    {Object.keys(errors).length > 0 && (
+      <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+        Please correct the highlighted fields before saving.
+      </div>
+    )}
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {[
-        ['name', 'Cycle name', 'text'], ['description', 'Description', 'text'], ['frequency', 'Frequency', 'select'],
-        ['startDate', 'Start date', 'date'], ['endDate', 'End date', 'date'],
-        ['selfAssessmentDeadline', 'Self-assessment deadline', 'date'], ['teamLeadDeadline', 'Team Lead deadline', 'date'],
-        ['hrDeadline', 'HR review deadline', 'date'], ['adminDeadline', 'Admin approval deadline', 'date'], ['publicationDeadline', 'Publication deadline', 'date'],
-      ].map(([key, label, type]) => (
-        <label key={key} className="text-xs font-semibold text-slate-600">{label}
+      {APPRAISAL_CYCLE_FIELDS.map(({ key, label, type, required }) => (
+        <label key={key} className="text-xs font-semibold text-slate-600">
+          {label}{required && <span className="ml-1 text-rose-600" aria-hidden="true">*</span>}
           {type === 'select' ? (
-            <select value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm">
+            <select
+              id={`appraisal-cycle-${key}`}
+              required={required}
+              aria-invalid={Boolean(errors[key])}
+              aria-describedby={errors[key] ? `appraisal-cycle-${key}-error` : undefined}
+              value={form[key]}
+              onChange={(event) => setForm({ ...form, [key]: event.target.value })}
+              className={`mt-1 h-10 w-full rounded-lg border px-3 text-sm ${errors[key] ? 'border-rose-500' : 'border-slate-300'}`}
+            >
               <option>Quarterly</option><option>Half-Yearly</option><option>Yearly</option><option>Custom</option>
             </select>
-          ) : <input type={type} value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" />}
+          ) : (
+            <input
+              id={`appraisal-cycle-${key}`}
+              type={type}
+              required={required}
+              aria-invalid={Boolean(errors[key])}
+              aria-describedby={errors[key] ? `appraisal-cycle-${key}-error` : undefined}
+              value={form[key]}
+              onChange={(event) => setForm({ ...form, [key]: event.target.value })}
+              className={`mt-1 h-10 w-full rounded-lg border px-3 text-sm ${errors[key] ? 'border-rose-500' : 'border-slate-300'}`}
+            />
+          )}
+          {errors[key] && <span id={`appraisal-cycle-${key}-error`} className="mt-1 block font-normal text-rose-600">{errors[key]}</span>}
         </label>
       ))}
     </div>
     <div className="mt-4 flex justify-end gap-2">
       <button type="button" onClick={onCancel} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Cancel</button>
-      <button type="submit" className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white">Save Draft</button>
+      <button type="submit" disabled={submitting} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60">
+        {submitting ? 'Saving…' : 'Save Draft'}
+      </button>
     </div>
   </form>
 );
