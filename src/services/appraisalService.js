@@ -68,7 +68,12 @@ export const appraisalApi = {
   cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${id}/cancel`, payload),
   listRecords: async (params = {}) => ok(await api.get('/api/appraisals/records', { params, ttl: 0 })),
   getRecord: async (id) => ok(await api.get(`/api/appraisals/records/${id}`, { ttl: 0 })),
-  saveSelfAssessment: (id, payload) => api.post(`/api/appraisals/records/${id}/self-assessment`, payload),
+  saveSelfAssessment: (id, payload) => {
+    if (!String(id || '').trim()) {
+      throw new Error('Cannot save self-assessment: appraisal record ID is missing.');
+    }
+    return api.post(`/api/appraisals/records/${encodeURIComponent(id)}/self-assessment`, payload);
+  },
   teamLeadReview: (id, payload) => api.post(`/api/appraisals/records/${id}/team-lead-review`, payload),
   hrReview: (id, payload) => api.post(`/api/appraisals/records/${id}/hr-review`, payload),
   adminDecision: (id, payload) => api.post(`/api/appraisals/records/${id}/admin-decision`, payload),

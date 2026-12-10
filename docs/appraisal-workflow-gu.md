@@ -68,6 +68,8 @@ Employee acknowledgement
 
 Action સફળ થાય પછી screen records ફરી load કરે છે. Backend recordનો stage/status બદલે અને role પ્રમાણે આગળના userને record આપે તે જરૂરી છે.
 
+Employee self-assessment screen logged-in userના records માટે `GET /api/appraisals/records?page=1&limit=100` call કરે છે. એકથી વધુ record હોય તો employee યોગ્ય appraisal પસંદ કરી શકે છે; પસંદ કરેલા recordની latest version અને cycle/template વિગતો `GET /api/appraisals/records/:recordId`થી લોડ થાય છે. Edit માત્ર `Draft` અથવા `Returned` status અને `Self Assessment` stageમાં જ શક્ય છે. Records ન હોય તો **No appraisal available** બતાવવામાં આવે છે અને save request થતી નથી. Draft saveમાં `draft: true`, અને submissionમાં બધા required `criteriaRatings` તથા latest `version` મોકલાય છે. Save પછી record અને list ફરી load થાય છે. `401`, `403`, `404` અને `409` errors અલગથી દર્શાવાય છે.
+
 ## આ workflowને end-to-end ચલાવવા માટે જરૂરી કામ
 
 1. **Cycle activation UI:** Draft cycle માટે Activate action આપવી અને `activateCycle(cycleId)` call કરવી.

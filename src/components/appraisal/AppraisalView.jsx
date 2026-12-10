@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertCircle, BarChart3, CalendarDays, CheckCircle2, ClipboardCheck,
+  AlertCircle, BarChart3, CalendarDays, ClipboardCheck,
   Clock3, FileCheck2, History, Loader2, Plus, RefreshCw, Search, Send,
   ShieldCheck, Users, X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import { appraisalApi, getAppraisalErrorMessage } from '../../services/appraisalService.js';
 import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
+import { buildSelfAssessmentPayload, isEditableSelfAssessment } from '../../utils/appraisalSelfAssessment.js';
 import { showToast } from '../common/Toast.jsx';
 
 const criteria = [
@@ -41,6 +42,8 @@ export const AppraisalView = ({ initialTab }) => {
   const [dashboard, setDashboard] = useState({});
   const [cycles, setCycles] = useState([]);
   const [records, setRecords] = useState([]);
+  const [selectedSelfAssessmentId, setSelectedSelfAssessmentId] = useState('');
+  const [selfAssessmentRecord, setSelfAssessmentRecord] = useState(null);
   const [history, setHistory] = useState([]);
   const [reports, setReports] = useState({});
   const [search, setSearch] = useState('');
@@ -71,7 +74,18 @@ export const AppraisalView = ({ initialTab }) => {
         if (isEmployee) setRecords(asArray(await appraisalApi.listRecords({ limit: 50 })));
       }
       if (target === 'cycles') setCycles(asArray(await appraisalApi.listCycles()));
-      if (target === 'records' || target === 'pending' || target === 'hr-review' || target === 'final' || target === 'increments' || target === 'self') {
+      if (target === 'self') {
+        const nextRecords = asArray(await appraisalApi.listRecords({ page: 1, limit: 100 }));
+        const selected = nextRecords.find((record) => getId(record) === selectedSelfAssessmentId)
+          || nextRecords.find((record) => getId(record) && isEditableSelfAssessment(record))
+          || nextRecords.find((record) => getId(record))
+          || nextRecords[0];
+        const selectedId = getId(selected);
+        setRecords(nextRecords);
+        setSelectedSelfAssessmentId(selectedId);
+        setSelfAssessmentRecord(selectedId ? await appraisalApi.getRecord(selectedId) : selected || null);
+      }
+      if (target === 'records' || target === 'pending' || target === 'hr-review' || target === 'final' || target === 'increments') {
         setRecords(asArray(await appraisalApi.listRecords({ search, limit: 50 })));
       }
       if (target === 'history') {
@@ -174,6 +188,55 @@ export const AppraisalView = ({ initialTab }) => {
     await runAction('Appraisal workflow updated.', action);
   };
 
+  const selectSelfAssessmentRecord = async (recordId) => {
+    setSelectedSelfAssessmentId(recordId);
+    setSelfAssessmentRecord(null);
+    setError('');
+    if (!recordId) return;
+    try {
+      setLoading(true);
+      setSelfAssessmentRecord(await appraisalApi.getRecord(recordId));
+    } catch (requestError) {
+      setError(getAppraisalErrorMessage(requestError));
+      showToast(getAppraisalErrorMessage(requestError), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const saveSelfAssessment = async (draft, values) => {
+    const recordId = getId(selfAssessmentRecord);
+    let payload;
+    try {
+      payload = buildSelfAssessmentPayload({
+        recordId,
+        record: selfAssessmentRecord,
+        draft,
+        fields: values.fields,
+        criteriaRatings: values.criteriaRatings,
+        requiredCriteria: criteria.map(([label]) => label),
+      });
+    } catch (validationError) {
+      setError(validationError.message);
+      showToast(validationError.message, 'error');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+      await appraisalApi.saveSelfAssessment(recordId, payload);
+      showToast(draft ? 'Self-assessment draft saved.' : 'Self-assessment submitted.', 'success');
+      await load('self');
+    } catch (requestError) {
+      const message = getAppraisalErrorMessage(requestError);
+      setError(message);
+      showToast(message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const dashboardCards = [
     ['Total Cycles', dashboard.totalCycles ?? dashboard.cycles?.total, CalendarDays],
     ['Active Cycles', dashboard.activeCycles ?? dashboard.cycles?.active, Clock3],
@@ -273,7 +336,28 @@ export const AppraisalView = ({ initialTab }) => {
             </div>
           )}
           {loading ? <Loading /> : tab === 'self'
-            ? <SelfAssessment record={records[0]} onSave={(payload) => runAction('Self-assessment submitted.', () => appraisalApi.saveSelfAssessment(getId(records[0]), payload))} />
+            ? records.length === 0
+              ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">No appraisal available.</div>
+              : <div className="space-y-3">
+              {records.length > 1 && (
+                <label className="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-700">
+                  Select appraisal
+                  <select value={selectedSelfAssessmentId} onChange={(event) => selectSelfAssessmentRecord(event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal">
+                    {records.map((record, index) => {
+                      const id = getId(record);
+                      const cycle = getName(record.cycle || record.appraisalCycle, 'Appraisal cycle');
+                      return <option key={id || `missing-id-${index}`} value={id} disabled={!id}>{cycle} · {record.status || 'Unknown status'}</option>;
+                    })}
+                  </select>
+                </label>
+              )}
+              {!selectedSelfAssessmentId || !selfAssessmentRecord || !isEditableSelfAssessment(selfAssessmentRecord)
+                ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">
+                    No editable appraisal is available for self-assessment.
+                    {selfAssessmentRecord && <span className="mt-1 block">Status: {selfAssessmentRecord.status || '-'} · Stage: {selfAssessmentRecord.currentStage || selfAssessmentRecord.stage || selfAssessmentRecord.workflowStage || '-'}</span>}
+                  </div>
+                : <SelfAssessment key={selectedSelfAssessmentId} record={selfAssessmentRecord} submitting={loading} onSave={saveSelfAssessment} />}
+            </div>
             : <DataTable
                 rows={(tab === 'history' ? history : records).filter((row) => JSON.stringify(row).toLowerCase().includes(search.toLowerCase()))}
                 columns={[
@@ -400,25 +484,21 @@ const RecentActivity = ({ items }) => {
   ))}</div>;
 };
 
-const SelfAssessment = ({ record, onSave }) => {
+const SelfAssessment = ({ record, submitting, onSave }) => {
   const [payload, setPayload] = useState({
     achievements: '', completedTasks: '', contributions: '', goalsAchieved: '',
     skillsLearned: '', trainingCompleted: '', strengths: '', improvements: '',
     challenges: '', futureGoals: '', comments: '',
   });
   const [ratings, setRatings] = useState({});
-  const submitted = Boolean(record?.selfAssessmentSubmitted || record?.status === 'Submitted');
 
   const setField = (key, value) => setPayload((current) => ({ ...current, [key]: value }));
-  if (submitted) return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
-      <div className="flex items-center gap-2 font-bold text-emerald-800"><CheckCircle2 size={20} /> Self-assessment submitted</div>
-      <p className="mt-2 text-sm text-emerald-700">Submitted version: {record?.selfAssessmentVersion || record?.version || '1'} · {formatDate(record?.selfAssessmentSubmittedAt || record?.updatedAt)}</p>
-    </div>
-  );
 
   return (
-    <form onSubmit={(event) => { event.preventDefault(); onSave({ ...payload, ratings }); }} className="rounded-xl border border-slate-200 bg-white p-4">
+    <form onSubmit={(event) => { event.preventDefault(); onSave(false, { fields: payload, criteriaRatings: ratings }); }} className="rounded-xl border border-slate-200 bg-white p-4">
+      <p className="mb-4 text-xs text-slate-500">
+        {getName(record.cycle || record.appraisalCycle, 'Appraisal')} · Status: {record.status} · Version: {record.version}
+      </p>
       <div className="grid gap-3 md:grid-cols-2">
         {[
           ['achievements', 'Key achievements'], ['completedTasks', 'Completed tasks and projects'],
@@ -441,7 +521,8 @@ const SelfAssessment = ({ record, onSave }) => {
         ))}
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white"><Send size={16} /> Submit Assessment</button>
+        <button type="button" disabled={submitting} onClick={() => onSave(true, { fields: payload, criteriaRatings: ratings })} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-60">Save Draft</button>
+        <button type="submit" disabled={submitting} className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60"><Send size={16} /> Submit Assessment</button>
       </div>
     </form>
   );

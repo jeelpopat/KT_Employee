@@ -47,7 +47,10 @@ import {
   getLoggedInUserIdentifiers, 
   isProjectAssignedToLead, 
   isTeamLeadRole, 
-  isAdminRole 
+  isAdminRole,
+  extractTeamLeadRecords,
+  getTeamLeadReferenceIds,
+  getTeamMemberReferences,
 } from "../../utils/teamLeadUtils";
 import { normalizeTaskStatus, getProgressForStatus, getTaskProgress } from "../../utils/taskUtils";
 import { BASE_URL as BACKEND_URL } from "../../api/config";
@@ -904,8 +907,7 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
       let teamLeadsData = [];
       try {
         const res = await axios.get(TEAM_LEAD_URL, { headers });
-        const payload = res?.data?.data || res?.data?.teamLeads || res?.data?.teamLead || res?.data || [];
-        teamLeadsData = Array.isArray(payload) ? payload : [];
+        teamLeadsData = extractTeamLeadRecords(res?.data);
       } catch (err) {
         // Safe to ignore if endpoint is not used
       }
@@ -925,12 +927,13 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
           if (optionsMap.has(dedupeKey)) return;
 
           const matchingDoc = teamLeadsData.find((doc) => {
-            const docId = doc?.teamLead?.userId || doc?.teamLead?._id || doc?.teamLead?.employeeId || doc?.userId || doc?._id;
             const docEmail = doc?.teamLead?.email || doc?.email;
-            return (docId && String(docId) === String(u._id)) || (docEmail && docEmail.toLowerCase() === (u.email || '').toLowerCase());
+            const userIds = [u._id, u.id, u.userId, u.employeeId].filter(Boolean).map(String);
+            return getTeamLeadReferenceIds(doc).some((id) => userIds.includes(id)) ||
+              (docEmail && docEmail.toLowerCase() === (u.email || '').toLowerCase());
           });
 
-          const employees = filterOutInactiveUsers((matchingDoc?.teamLead?.employees || matchingDoc?.employees || matchingDoc?.teamLead?.teamMembers || [])
+          const employees = filterOutInactiveUsers(getTeamMemberReferences(matchingDoc)
             .filter((e) => e && !isFinanceOrExcludedUser(e) && !isUnknownEmployeeOrUser(e) && !isHrRoleOrUser(e)));
 
           optionsMap.set(dedupeKey, {
@@ -946,17 +949,11 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
 
       // 2. Include any extra confirmed TLs from teamLeadsData without duplication
       teamLeadsData.forEach((lead) => {
-        const teamLeadRecord = lead?.teamLead || lead?.lead || lead?.user || lead?.employee || null;
+        const teamLeadRecord = lead?.teamLead || lead?.teamLeadUser || lead?.teamLeadEmployee || lead?.lead || lead?.user || lead?.employee || null;
         if (lead && (isFinanceOrExcludedUser(lead) || isUnknownEmployeeOrUser(lead) || isHrRoleOrUser(lead))) return;
         if (teamLeadRecord && (isFinanceOrExcludedUser(teamLeadRecord) || isUnknownEmployeeOrUser(teamLeadRecord) || isHrRoleOrUser(teamLeadRecord))) return;
 
-        const leadId =
-          teamLeadRecord?.userId ||
-          teamLeadRecord?.employeeId ||
-          teamLeadRecord?._id ||
-          lead?.teamLeadId ||
-          lead?._id ||
-          null;
+        const leadId = getTeamLeadReferenceIds(lead)[0] || lead?._id || null;
 
         const name =
           teamLeadRecord?.name ||
@@ -974,7 +971,7 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
           return;
         }
 
-        const employees = filterOutInactiveUsers((teamLeadRecord?.employees || lead?.employees || teamLeadRecord?.teamMembers || [])
+        const employees = filterOutInactiveUsers(getTeamMemberReferences(lead)
           .filter((e) => e && !isFinanceOrExcludedUser(e) && !isUnknownEmployeeOrUser(e) && !isHrRoleOrUser(e)));
 
         optionsMap.set(dedupeKey, {

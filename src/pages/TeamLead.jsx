@@ -12,6 +12,11 @@ import {
 import { showToast } from "../components/common/Toast";
 import { BASE_URL as BACKEND_URL } from "../api/config";
 import { EmployeeAvatar } from "../components/common/EmployeeAvatar.jsx";
+import {
+  extractTeamLeadRecords,
+  getTeamLeadReferenceIds,
+  getTeamMemberReferences,
+} from "../utils/teamLeadUtils.js";
 
 const BASE_URL = `${BACKEND_URL}/api`;
 
@@ -1067,31 +1072,14 @@ const getDesignation = (lead) => {
   };
 
   const getAssignedEmployeeIds = (lead) => {
-    const candidateLists = [
-      lead.employees,
-      lead.assignedEmployees,
-      lead.assignedMembers,
-      lead.members,
-      lead.teamEmployees,
-      lead.employeeIds,
-      lead.team?.employees,
-      lead.team?.members,
-      lead.user?.employees,
-      lead.teamLead?.employees,
-      lead.teamLead?.members,
-    ];
-
-    const mergedIds = candidateLists.flatMap((value) => {
-      if (!value) return [];
-      if (!Array.isArray(value)) return [];
-      return value.map((item) => {
-        if (item && typeof item === 'object' && getEmployeeName(item)) return item;
-        return normalizeEmployeeId(item);
-      }).filter(Boolean);
+    const mergedIds = getTeamMemberReferences(lead).map((item) => {
+      if (item && typeof item === 'object' && getEmployeeName(item)) return item;
+      return normalizeEmployeeId(item);
     });
+    const validIds = mergedIds.filter(Boolean);
 
     const seen = new Set();
-    return mergedIds.filter((item) => {
+    return validIds.filter((item) => {
       const key = normalizeEmployeeId(item) || getEmployeeName(item);
       if (!key || seen.has(String(key).toLowerCase())) return false;
       seen.add(String(key).toLowerCase());
@@ -1115,7 +1103,8 @@ const getDesignation = (lead) => {
       leadA.teamLead?.employeeId,
       leadA.user?._id,
       typeof leadA.teamLead === 'string' ? leadA.teamLead : null
-    ].filter(Boolean).map(x => String(x).toLowerCase().trim());
+    ].filter(Boolean).map(x => String(x).toLowerCase().trim())
+      .concat(getTeamLeadReferenceIds(leadA).map((id) => id.toLowerCase().trim()));
 
     const idsB = [
       leadB._id,
@@ -1129,7 +1118,8 @@ const getDesignation = (lead) => {
       leadB.teamLead?.employeeId,
       leadB.user?._id,
       typeof leadB.teamLead === 'string' ? leadB.teamLead : null
-    ].filter(Boolean).map(x => String(x).toLowerCase().trim());
+    ].filter(Boolean).map(x => String(x).toLowerCase().trim())
+      .concat(getTeamLeadReferenceIds(leadB).map((id) => id.toLowerCase().trim()));
 
     if (idsA.some(id => idsB.includes(id))) return true;
 
@@ -1253,13 +1243,7 @@ const getDesignation = (lead) => {
           `${BASE_URL}/teamLead/team`,
           { headers }
         );
-        if (teamLeadResponse?.data?.data) {
-          teamLeadsData = teamLeadResponse.data.data;
-        } else if (Array.isArray(teamLeadResponse?.data)) {
-          teamLeadsData = teamLeadResponse.data;
-        } else {
-          teamLeadsData = teamLeadResponse?.data || [];
-        }
+        teamLeadsData = extractTeamLeadRecords(teamLeadResponse?.data);
       } catch (tlErr) {
         console.warn("teamLead/team fetch note (using api/user/all roster):", tlErr?.message);
       }
@@ -1343,15 +1327,7 @@ const getDesignation = (lead) => {
         if (isUnknownEmployeeOrUser(apiLead) || (apiLead.teamLead && isUnknownEmployeeOrUser(apiLead.teamLead))) return;
         if (isHrRoleOrUser(apiLead) || (apiLead.teamLead && isHrRoleOrUser(apiLead.teamLead))) return;
 
-        const leadId = 
-          (typeof apiLead?.teamLead === 'string' ? apiLead.teamLead : null) ||
-          apiLead?.teamLead?.userId || 
-          apiLead?.teamLead?.employeeId || 
-          apiLead?.teamLead?._id ||
-          apiLead?.userId || 
-          apiLead?.employeeId || 
-          apiLead?.user?._id || 
-          apiLead?._id;
+        const leadId = getTeamLeadReferenceIds(apiLead)[0] || apiLead?._id;
 
         // Check if this team belongs to an existing lead in mergedLeads
         const existingIdx = mergedLeads.findIndex(m => {
@@ -1359,7 +1335,8 @@ const getDesignation = (lead) => {
             const mIds = [
               m._id, m.id, m.teamLeadId, m.userId, m.employeeId,
               m.teamLead?._id, m.teamLead?.userId, m.teamLead?.employeeId
-            ].filter(Boolean).map(String);
+            ].filter(Boolean).map(String)
+              .concat(getTeamLeadReferenceIds(m));
             if (mIds.includes(String(leadId))) return true;
           }
           return isSameLead(m, apiLead);
@@ -1371,12 +1348,21 @@ const getDesignation = (lead) => {
           const empsB = getAssignedEmployeeIds(apiLead);
           const distinctCombined = getDistinctAssignedEmployees([...empsA, ...empsB], fetchedEmployees);
           existing.assignedEmployees = distinctCombined.map((employee) => normalizeEmployeeId(employee) || employee);
+          existing.teamLeadId = existing.teamLeadId || apiLead.teamLeadId || leadId;
+          existing.teamLeadUser = existing.teamLeadUser || apiLead.teamLeadUser;
+          existing.teamLeadEmployee = existing.teamLeadEmployee || apiLead.teamLeadEmployee;
           if (!existing.rawTeamDocId) existing.rawTeamDocId = apiLead._id;
           return;
         }
 
-        const leadName = getUserName(apiLead) || (apiLead.teamLead && typeof apiLead.teamLead === 'object' ? getUserName(apiLead.teamLead) : '');
-        const leadEmail = getUserEmail(apiLead) || (apiLead.teamLead && typeof apiLead.teamLead === 'object' ? getUserEmail(apiLead.teamLead) : '');
+        const leadReference = [
+          apiLead.teamLead,
+          apiLead.teamLeadUser,
+          apiLead.teamLeadEmployee,
+          apiLead.lead,
+        ].find((reference) => reference && typeof reference === 'object');
+        const leadName = getUserName(apiLead) || getUserName(leadReference);
+        const leadEmail = getUserEmail(apiLead) || leadReference?.email || '';
         if (!leadName || isInvalidName(leadName)) return;
         if (!leadEmail || leadEmail === "N/A" || !leadEmail.includes("@")) return;
 
@@ -1384,6 +1370,7 @@ const getDesignation = (lead) => {
           ...apiLead,
           _id: leadId || apiLead._id,
           teamLeadId: leadId || apiLead._id,
+          teamLead: apiLead.teamLead || leadReference || apiLead.teamLead,
           name: leadName,
           fullName: leadName,
           email: leadEmail,
@@ -1413,12 +1400,27 @@ const getDesignation = (lead) => {
           lead.teamLead?._id,
           lead.teamLead?.userId,
           lead.teamLead?.employeeId,
+          lead.teamLeadUser,
+          lead.teamLeadEmployee,
           typeof lead.teamLead === 'string' ? lead.teamLead : null
-        ].filter(Boolean).map(String);
+        ].filter(Boolean).map(String).concat(getTeamLeadReferenceIds(lead));
 
         // Check if any employee directly references this lead in live API response
         const directlyAssignedEmployees = (fetchedEmployees || [])
-          .filter(emp => emp && allAssociatedIds.some(id => String(emp.teamLeadId) === id || String(emp.teamLead) === id))
+          .filter((emp) => {
+            if (!emp) return false;
+            const assignedLeadIds = [
+              emp.teamLeadId,
+              emp.teamLead,
+              emp.teamLeadUser,
+              emp.teamLeadEmployee,
+              emp.assignedTL,
+            ].flatMap((reference) => {
+              const referenceId = getEmployeeReferenceId(reference);
+              return referenceId ? [referenceId] : [];
+            }).map(String);
+            return allAssociatedIds.some((id) => assignedLeadIds.includes(id));
+          })
           .map(emp => String(emp._id));
 
         // PURE LIVE API DATA ONLY

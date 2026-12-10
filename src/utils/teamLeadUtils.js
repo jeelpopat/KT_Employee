@@ -192,24 +192,97 @@ export const fetchTeamsList = async () => {
 
     if (!responseData) return [];
 
-    let teamsArray = [];
-    if (Array.isArray(responseData)) {
-      teamsArray = responseData;
-    } else if (Array.isArray(responseData.data)) {
-      teamsArray = responseData.data;
-    } else if (Array.isArray(responseData.teamLeads)) {
-      teamsArray = responseData.teamLeads;
-    } else if (Array.isArray(responseData.teamLead)) {
-      teamsArray = responseData.teamLead;
-    } else if (Array.isArray(responseData.teams)) {
-      teamsArray = responseData.teams;
-    }
-
-    return teamsArray;
+    return extractTeamLeadRecords(responseData);
   } catch (error) {
     console.warn('Error fetching teams from /api/teamLead/team:', error);
     return [];
   }
+};
+
+export const extractTeamLeadRecords = (payload, visited = new Set()) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object' || visited.has(payload)) return [];
+  visited.add(payload);
+
+  for (const key of ['teams', 'teamLeads', 'teamLead', 'teamlead', 'team', 'teamsList', 'data', 'results']) {
+    const records = extractTeamLeadRecords(payload[key], visited);
+    if (records.length) return records;
+  }
+  return [];
+};
+
+export const getTeamLeadReferenceIds = (team) => {
+  if (!team || typeof team !== 'object') return [];
+
+  const references = [
+    team.teamLeadId,
+    team.leadId,
+    team.userId,
+    team.employeeId,
+    team.teamLead,
+    team.teamLeadUser,
+    team.teamLeadEmployee,
+    team.lead,
+    team.leader,
+    team.teamLeader,
+    team.teamLeaderId,
+  ];
+  const ids = references.flatMap((reference) => {
+    if (typeof reference === 'string' || typeof reference === 'number') {
+      return [String(reference)];
+    }
+    if (!reference || typeof reference !== 'object') return [];
+    return [
+      reference._id,
+      reference.id,
+      reference.userId,
+      reference.employeeId,
+      reference.teamLeadId,
+    ]
+      .filter((id) => typeof id === 'string' || typeof id === 'number')
+      .map(String);
+  });
+
+  return [...new Set(ids)];
+};
+
+export const getTeamMemberReferences = (team) => {
+  if (!team || typeof team !== 'object') return [];
+
+  const sources = [
+    team,
+    team.team,
+    team.teamLead,
+    team.user,
+  ].filter((source) => source && typeof source === 'object');
+  const memberKeys = ['employees', 'teamMembers', 'teamEmployees', 'members', 'assignedEmployees', 'assignedMembers', 'employeeIds'];
+  return sources.flatMap((source) =>
+    memberKeys.flatMap((key) => Array.isArray(source[key]) ? source[key] : [])
+  );
+};
+
+const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
+  if (typeof reference === 'string' || typeof reference === 'number') {
+    return [String(reference).toLowerCase().trim()].filter(Boolean);
+  }
+  if (!reference || typeof reference !== 'object' || visited.has(reference) || depth > 4) return [];
+  visited.add(reference);
+
+  const identifiers = [
+    reference._id,
+    reference.id,
+    reference.userId,
+    reference.userID,
+    reference.employeeId,
+    reference.employeeID,
+    reference.empId,
+    reference.email,
+  ].flatMap((value) => getReferenceIdentifiers(value, visited, depth + 1));
+
+  for (const key of ['user', 'employee', 'profile', 'employeeDetails', 'userDetails']) {
+    identifiers.push(...getReferenceIdentifiers(reference[key], visited, depth + 1));
+  }
+  return identifiers;
 };
 
 /**
@@ -706,24 +779,31 @@ export const fetchEmployeeTeamLead = async () => {
     const userIdent = getLoggedInUserIdentifiers();
     const { ids, emails } = userIdent;
     for (const team of teams) {
-      const emps = Array.isArray(team.employees) ? team.employees : [];
-      const matches = emps.some(e => {
-        if (!e) return false;
-        if (typeof e === 'string' || typeof e === 'number') {
-          return ids.has(String(e).toLowerCase().trim());
-        }
-        if (typeof e === 'object') {
-          const eId = String(e._id || e.id || e.userId || '').toLowerCase().trim();
-          const eEmail = String(e.email || '').toLowerCase().trim();
-          if (eId && ids.has(eId)) return true;
-          if (eEmail && emails.has(eEmail)) return true;
-        }
-        return false;
-      });
+      const matches = getTeamMemberReferences(team).some((employee) =>
+        getReferenceIdentifiers(employee).some((identifier) => ids.has(identifier) || emails.has(identifier))
+      );
       if (matches) {
-        const lead = team.teamLead || team.teamLeadUser || team.teamLeadEmployee || team.lead;
-        if (lead && typeof lead === 'object') return lead;
-        if (lead) return { _id: lead, name: team.teamLeadName || 'Team Lead' };
+        const leadReferences = [
+          team.teamLead,
+          team.teamLeadUser,
+          team.teamLeadEmployee,
+          team.lead,
+          team.leader,
+          team.teamLeader,
+        ];
+        const populatedLead = leadReferences.find((lead) =>
+          lead && typeof lead === 'object' && getReferenceIdentifiers(lead).length > 0
+        );
+        if (populatedLead) return populatedLead;
+
+        const leadId = getTeamLeadReferenceIds(team)[0];
+        if (leadId) {
+          return {
+            _id: leadId,
+            name: team.teamLeadName || team.leadName || 'Team Lead',
+            email: team.teamLeadEmail || '',
+          };
+        }
       }
     }
   } catch { }
