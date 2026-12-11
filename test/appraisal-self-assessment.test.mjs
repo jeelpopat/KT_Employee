@@ -4,6 +4,7 @@ import { appraisalApi } from '../src/services/appraisalService.js';
 import {
   buildSelfAssessmentPayload,
   getSelfAssessmentRecordId,
+  getSelfAssessmentFormValues,
   isEditableSelfAssessment,
 } from '../src/utils/appraisalSelfAssessment.js';
 
@@ -23,6 +24,24 @@ const detailRecordWithoutId = {
 };
 assert.equal(getSelfAssessmentRecordId(detailRecordWithoutId, record.id), record.id);
 assert.equal(getSelfAssessmentRecordId(record), record.id);
+
+const savedFormValues = getSelfAssessmentFormValues({
+  selfAssessment: {
+    fields: {
+      achievements: 'Completed the rollout',
+      futureGoals: 'Mentor a teammate',
+    },
+    criteriaRatings: { 'Work Quality': 5 },
+  },
+});
+assert.equal(savedFormValues.fields.achievements, 'Completed the rollout');
+assert.equal(savedFormValues.fields.futureGoals, 'Mentor a teammate');
+assert.equal(savedFormValues.fields.completedTasks, '');
+assert.deepEqual(savedFormValues.criteriaRatings, { 'Work Quality': 5 });
+assert.equal(
+  getSelfAssessmentFormValues({ achievements: 'Saved at record level' }).fields.achievements,
+  'Saved at record level'
+);
 
 assert.throws(
   () => buildSelfAssessmentPayload({

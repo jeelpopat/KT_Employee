@@ -10,6 +10,7 @@ import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appr
 import {
   buildSelfAssessmentPayload,
   getSelfAssessmentRecordId,
+  getSelfAssessmentFormValues,
   isEditableSelfAssessment,
 } from '../../utils/appraisalSelfAssessment.js';
 import { showToast } from '../common/Toast.jsx';
@@ -489,12 +490,9 @@ const RecentActivity = ({ items }) => {
 };
 
 const SelfAssessment = ({ record, submitting, onSave }) => {
-  const [payload, setPayload] = useState({
-    achievements: '', completedTasks: '', contributions: '', goalsAchieved: '',
-    skillsLearned: '', trainingCompleted: '', strengths: '', improvements: '',
-    challenges: '', futureGoals: '', comments: '',
-  });
-  const [ratings, setRatings] = useState({});
+  const initialValues = getSelfAssessmentFormValues(record);
+  const [payload, setPayload] = useState(initialValues.fields);
+  const [ratings, setRatings] = useState(initialValues.criteriaRatings);
 
   const setField = (key, value) => setPayload((current) => ({ ...current, [key]: value }));
 

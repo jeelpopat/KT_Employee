@@ -1,4 +1,17 @@
 const normalize = (value) => String(value || '').trim().toLowerCase().replace(/[-_]+/g, ' ');
+const SELF_ASSESSMENT_FIELDS = [
+  'achievements',
+  'completedTasks',
+  'contributions',
+  'goalsAchieved',
+  'skillsLearned',
+  'trainingCompleted',
+  'strengths',
+  'improvements',
+  'challenges',
+  'futureGoals',
+  'comments',
+];
 
 export const isEditableSelfAssessment = (record) => {
   const status = normalize(record?.status);
@@ -8,6 +21,30 @@ export const isEditableSelfAssessment = (record) => {
 
 export const getSelfAssessmentRecordId = (record, selectedRecordId) =>
   String(selectedRecordId || record?.id || record?._id || '').trim();
+
+export const getSelfAssessmentFormValues = (record) => {
+  const assessment = record?.selfAssessment && typeof record.selfAssessment === 'object'
+    ? record.selfAssessment
+    : record?.selfAssessmentData && typeof record.selfAssessmentData === 'object'
+      ? record.selfAssessmentData
+      : record;
+  const fields = assessment?.fields && typeof assessment.fields === 'object'
+    ? assessment.fields
+    : assessment;
+  const ratings = assessment?.criteriaRatings
+    || record?.criteriaRatings
+    || {};
+
+  return {
+    fields: Object.fromEntries(
+      SELF_ASSESSMENT_FIELDS.map((field) => [
+        field,
+        fields?.[field] == null ? '' : String(fields[field]),
+      ])
+    ),
+    criteriaRatings: ratings,
+  };
+};
 
 export const buildSelfAssessmentPayload = ({
   recordId,
