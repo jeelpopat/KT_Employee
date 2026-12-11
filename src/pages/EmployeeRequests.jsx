@@ -44,31 +44,17 @@ import {
 } from '../utils/roleFilters';
 import { normalizeGender } from '../utils/employeeRoles';
 import { fetchTeamsList } from '../utils/teamLeadUtils';
+import {
+  findEmployeeDocumentId,
+  getEmployeeDocumentId,
+  OBJECT_ID_PATTERN,
+} from '../utils/employeeDeletion';
 
 const roleLookupCache = new Map();
 const roleFields = ['role', 'userRole', 'roleName', 'employeeRole', 'roleType', 'roleId', 'roleID', 'role_id'];
 const nestedRoleRecordFields = ['user', 'userId', 'userID', 'employee', 'employeeId', 'employeeID', 'profile'];
 const DELETE_CONFIRMATION_PHRASE = 'DELETE PERMANENTLY';
 const DEFAULT_DELETION_REASON = 'Employee record deletion approved by Admin';
-const OBJECT_ID_PATTERN = /^[0-9a-f]{24}$/i;
-
-const getEmployeeDocumentId = (user) => {
-  const candidates = [
-    user?.employee?._id,
-    user?.employee?.id,
-    user?.employeeId?._id,
-    user?.employeeId?.id,
-    user?.employeeID?._id,
-    user?.employeeID?.id,
-    user?.employeeRecordId,
-    user?.employeeDocumentId,
-    user?.employeeDocId,
-    user?.employeeId,
-    user?.employeeID,
-  ];
-  return candidates.find((candidate) => typeof candidate === 'string' && OBJECT_ID_PATTERN.test(candidate.trim()))
-    ?.trim() || '';
-};
 
 const getBlockingReasonMessages = (blockingReasons) => {
   const reasons = Array.isArray(blockingReasons)
@@ -400,40 +386,12 @@ const EmployeeRequests = () => {
     const directId = getEmployeeDocumentId(user);
     if (directId) return directId;
 
-    const response = await api.get('/api/employee/list');
+    const response = await api.get('/api/employee/list?includeInactive=true');
     const employeeList = response.data?.data ||
       response.data?.employees ||
       response.data?.employeesList ||
       (Array.isArray(response.data) ? response.data : []);
-    const userIds = [
-      user?._id,
-      user?.id,
-      user?.userId,
-      user?.userID,
-      user?.employee?._id,
-      user?.employee?.id,
-    ].map((id) => String(id || '').trim().toLowerCase()).filter(Boolean);
-    const email = String(user?.email || '').trim().toLowerCase();
-    const employeeCode = String(user?.employeeID || user?.employeeCode || '').trim().toLowerCase();
-    const matchingEmployee = (Array.isArray(employeeList) ? employeeList : []).find((employee) => {
-      if (!employee) return false;
-      const linkedUser = employee.user || employee.userId || employee.userID;
-      const linkedUserId = typeof linkedUser === 'object'
-        ? linkedUser?._id || linkedUser?.id || ''
-        : linkedUser || '';
-      const linkedIds = [
-        linkedUserId,
-        employee.user?._id,
-        employee.user?.id,
-      ].map((id) => String(id || '').trim().toLowerCase()).filter(Boolean);
-      const employeeEmail = String(employee.email || employee.user?.email || '').trim().toLowerCase();
-      const code = String(employee.employeeID || employee.employeeCode || '').trim().toLowerCase();
-      return linkedIds.some((id) => userIds.includes(id)) ||
-        Boolean(email && employeeEmail === email) ||
-        Boolean(employeeCode && code === employeeCode);
-    });
-    const employeeId = matchingEmployee?._id || matchingEmployee?.id;
-    return OBJECT_ID_PATTERN.test(String(employeeId || '').trim()) ? String(employeeId).trim() : '';
+    return findEmployeeDocumentId(user, employeeList);
   };
 
   const handleOpenDeleteModal = async (user) => {
@@ -443,14 +401,6 @@ const EmployeeRequests = () => {
     setDeleteReason(DEFAULT_DELETION_REASON);
     setDeleteFormError('');
     setDeleteBlockingReasons([]);
-
-    const directId = getEmployeeDocumentId(user);
-    if (directId) {
-      setDeleteModalEmployee({ user, employeeId: directId });
-      setDeleteResolutionLoading(false);
-      return;
-    }
-
     setDeleteResolutionLoading(true);
     try {
       const employeeId = await resolveEmployeeDocumentId(user);
@@ -553,6 +503,7 @@ const EmployeeRequests = () => {
       }
 
       const deletedUser = deleteModalEmployee.user;
+      usersFetchSequenceRef.current += 1;
       const deletedUserId = String(getUserIdentifier(deletedUser, 0)).trim().toLowerCase();
       const deletedEmail = String(deletedUser?.email || '').trim().toLowerCase();
       setUsers((currentUsers) => currentUsers.filter((user) => {
