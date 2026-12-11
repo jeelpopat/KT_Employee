@@ -11,7 +11,7 @@ Admin / HR cycle બનાવે
 Draft તરીકે save થાય
         |
         v
-Activate cycle  -- હાલ UIમાં Activate button જોડાયેલું નથી
+Admin / HR cycle listમાંથી Activate કરે
         |
         v
 દરેક eligible employee માટે appraisal record બને
@@ -52,8 +52,8 @@ Employee acknowledgement
 
 - Draft cycle ફક્ત appraisal schedule/configuration છે.
 - **Employee Appraisals**, **Pending Reviews**, **HR Review** અને બીજા record tabs `GET /api/appraisals/records` માંથી individual employee appraisal records લાવે છે.
-- હાલ frontendમાં cycleને activate કરવા button/call જોડાયેલું નથી. API serviceમાં `POST /api/appraisals/cycles/:id/activate` method છે, પણ હાલનું cycle screen તેને ચલાવતું નથી.
-- તેથી cycle Draftમાં જ રહે છે. Backend activation પર employee records બનાવતું ન હોય, અથવા કોઈ records બનાવાયા ન હોય, તો review tabsમાં કશું દેખાશે નહીં.
+- Admin અથવા HR cycle listમાં Draft cycle સામે **Activate** પસંદ કરી શકે છે. Confirm કર્યા પછી frontend `POST /api/appraisals/cycles/:id/activate` call કરે છે.
+- Backend activationએ eligible employees માટે appraisal records બનાવવા જરૂરી છે. Backend activation પર employee records ન બનાવે, અથવા કોઈ records બનાવાયા ન હોય, તો review tabsમાં કશું દેખાશે નહીં.
 
 ### 3. Record બને પછીના stages
 
@@ -72,13 +72,12 @@ Employee self-assessment screen logged-in userના records માટે `GET /
 
 ## આ workflowને end-to-end ચલાવવા માટે જરૂરી કામ
 
-1. **Cycle activation UI:** Draft cycle માટે Activate action આપવી અને `activateCycle(cycleId)` call કરવી.
-2. **Backend activation:** Cycle validate કરીને eligible employees માટે એક-એક appraisal record બનાવવો. દરેક recordમાં cycle, employee, assigned Team Lead, initial stage અને સંબંધિત deadline હોવી જોઈએ.
-3. **Duplicate prevention:** Activate ફરીથી થાય તો એ જ cycle/employee માટે duplicate records ન બનવા જોઈએ.
-4. **Role-based queues:** Backend records employee, assigned Team Lead, HR અને Adminને યોગ્ય stage પર જ બતાવે.
-5. **Stage transitions:** દરેક submit/review/approve/publish action પછી backend status અને next responsible person અપડેટ કરે.
-6. **Notifications:** Backend/notification system stage બદલાય ત્યારે સંબંધિત userને જાણ કરે, જો આ feature જરૂરી હોય.
-7. **Cycle details:** Cycle listનું View action cycle detail endpoint `GET /api/appraisals/cycles/:id` સાથે જોડવું જોઈએ. હાલનું View `getRecord` call કરે છે, જે appraisal record માટેનું endpoint છે.
+1. **Backend activation:** Cycle validate કરીને eligible employees માટે એક-એક appraisal record બનાવવો. દરેક recordમાં cycle, employee, assigned Team Lead, initial stage અને સંબંધિત deadline હોવી જોઈએ.
+2. **Duplicate prevention:** Activate ફરીથી થાય તો એ જ cycle/employee માટે duplicate records ન બનવા જોઈએ.
+3. **Role-based queues:** Backend records employee, assigned Team Lead, HR અને Adminને યોગ્ય stage પર જ બતાવે.
+4. **Stage transitions:** દરેક submit/review/approve/publish action પછી backend status અને next responsible person અપડેટ કરે.
+5. **Notifications:** Backend/notification system stage બદલાય ત્યારે સંબંધિત userને જાણ કરે, જો આ feature જરૂરી હોય.
+6. **Cycle details:** Cycle listનું View action cycle detail endpoint `GET /api/appraisals/cycles/:id` સાથે જોડવું જોઈએ. હાલનું View `getRecord` call કરે છે, જે appraisal record માટેનું endpoint છે.
 
 ## ખાલી tab હોય તો શું તપાસવું
 

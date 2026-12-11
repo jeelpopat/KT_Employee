@@ -147,6 +147,18 @@ export const AppraisalView = ({ initialTab }) => {
     }
   };
 
+  const activateAppraisalCycle = async (cycle) => {
+    const cycleId = getId(cycle);
+    if (!cycleId) {
+      showToast('Cannot activate this cycle: cycle ID is missing.', 'error');
+      return;
+    }
+    if (!window.confirm(`Activate "${getName(cycle, 'this cycle')}" for eligible employees?`)) {
+      return;
+    }
+    await runAction('Appraisal cycle activated.', () => appraisalApi.activateCycle(cycleId));
+  };
+
   const handleCycleFormChange = (nextForm) => {
     setCycleForm(nextForm);
     if (Object.keys(cycleFormErrors).length) {
@@ -323,9 +335,20 @@ export const AppraisalView = ({ initialTab }) => {
                 ['End', (row) => formatDate(row.endDate)],
                 ['Progress', (row) => `${row.completedCount ?? row.progress ?? 0}${typeof (row.progress) === 'number' ? '%' : ''}`],
               ]}
-              actions={(row) => (
-                <button type="button" onClick={() => openRecord(row)} className="text-xs font-semibold text-sky-700">View</button>
-              )}
+              actions={(row) => {
+                const cycleId = getId(row);
+                const isDraft = String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'draft';
+                return (
+                  <div className="flex justify-end gap-3">
+                    <button type="button" onClick={() => openRecord(row)} className="text-xs font-semibold text-sky-700">View</button>
+                    {(isAdmin || isHr) && isDraft && cycleId && (
+                      <button type="button" disabled={loading} onClick={() => activateAppraisalCycle(row)} className="text-xs font-semibold text-emerald-700 disabled:opacity-50">
+                        Activate
+                      </button>
+                    )}
+                  </div>
+                );
+              }}
             />
           )}
         </div>
@@ -342,7 +365,9 @@ export const AppraisalView = ({ initialTab }) => {
           )}
           {loading ? <Loading /> : tab === 'self'
             ? records.length === 0
-              ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">No appraisal available.</div>
+              ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+                  No appraisal record is available yet. Ask HR/Admin to activate an appraisal cycle and generate your employee record.
+                </div>
               : <div className="space-y-3">
               {records.length > 1 && (
                 <label className="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-700">

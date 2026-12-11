@@ -96,4 +96,18 @@ assert.equal('teamLeadDeadline' in createCycleBody, false);
 assert.equal('hrDeadline' in createCycleBody, false);
 assert.equal('adminDeadline' in createCycleBody, false);
 
-console.log('Appraisal cycle validation and backend validation details pass.');
+let activationRequest;
+api.defaults.adapter = async (config) => {
+  activationRequest = config;
+  return {
+    data: { success: true },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  };
+};
+await appraisalApi.activateCycle('cycle-123');
+assert.equal(activationRequest.url, '/api/appraisals/cycles/cycle-123/activate');
+
+console.log('Appraisal cycle validation, activation, and backend validation details pass.');
