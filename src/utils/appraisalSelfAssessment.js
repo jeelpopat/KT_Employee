@@ -6,6 +6,9 @@ export const isEditableSelfAssessment = (record) => {
   return ['draft', 'returned'].includes(status) && stage === 'self assessment';
 };
 
+export const getSelfAssessmentRecordId = (record, selectedRecordId) =>
+  String(selectedRecordId || record?.id || record?._id || '').trim();
+
 export const buildSelfAssessmentPayload = ({
   recordId,
   record,

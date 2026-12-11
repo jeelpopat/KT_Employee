@@ -3,6 +3,7 @@ import api from '../src/api/axios.js';
 import { appraisalApi } from '../src/services/appraisalService.js';
 import {
   buildSelfAssessmentPayload,
+  getSelfAssessmentRecordId,
   isEditableSelfAssessment,
 } from '../src/utils/appraisalSelfAssessment.js';
 
@@ -14,6 +15,14 @@ const record = {
 };
 const requiredCriteria = ['Work Quality', 'Teamwork'];
 const criteriaRatings = { 'Work Quality': 4, Teamwork: 3 };
+
+const detailRecordWithoutId = {
+  status: 'Returned',
+  currentStage: 'Self Assessment',
+  version: 7,
+};
+assert.equal(getSelfAssessmentRecordId(detailRecordWithoutId, record.id), record.id);
+assert.equal(getSelfAssessmentRecordId(record), record.id);
 
 assert.throws(
   () => buildSelfAssessmentPayload({
@@ -85,6 +94,18 @@ assert.equal(saveRequest.url, '/api/appraisals/records/appraisal-123/self-assess
 assert.equal(savedBody.version, 7);
 assert.equal(savedBody.draft, false);
 assert.deepEqual(savedBody.criteriaRatings, criteriaRatings);
+
+const selectedRecordId = getSelfAssessmentRecordId(detailRecordWithoutId, record.id);
+const payloadFromDetailWithoutId = buildSelfAssessmentPayload({
+  recordId: selectedRecordId,
+  record: detailRecordWithoutId,
+  draft: false,
+  fields: {},
+  criteriaRatings,
+  requiredCriteria,
+});
+await appraisalApi.saveSelfAssessment(selectedRecordId, payloadFromDetailWithoutId);
+assert.equal(saveRequest.url, '/api/appraisals/records/appraisal-123/self-assessment');
 
 const draft = buildSelfAssessmentPayload({
   recordId: record.id,

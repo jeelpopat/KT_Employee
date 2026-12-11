@@ -7,7 +7,11 @@ import {
 import { useApp } from '../../context/AppContext.jsx';
 import { appraisalApi, getAppraisalErrorMessage } from '../../services/appraisalService.js';
 import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
-import { buildSelfAssessmentPayload, isEditableSelfAssessment } from '../../utils/appraisalSelfAssessment.js';
+import {
+  buildSelfAssessmentPayload,
+  getSelfAssessmentRecordId,
+  isEditableSelfAssessment,
+} from '../../utils/appraisalSelfAssessment.js';
 import { showToast } from '../common/Toast.jsx';
 
 const criteria = [
@@ -205,7 +209,7 @@ export const AppraisalView = ({ initialTab }) => {
   };
 
   const saveSelfAssessment = async (draft, values) => {
-    const recordId = getId(selfAssessmentRecord);
+    const recordId = getSelfAssessmentRecordId(selfAssessmentRecord, selectedSelfAssessmentId);
     let payload;
     try {
       payload = buildSelfAssessmentPayload({
