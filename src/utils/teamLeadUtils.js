@@ -261,6 +261,20 @@ export const getTeamMemberReferences = (team) => {
   );
 };
 
+export const getEmployeeTeamLeadReferences = (employee) => {
+  if (!employee || typeof employee !== 'object') return [];
+
+  return [
+    employee.teamLeadId,
+    employee.teamLead,
+    employee.teamLeadUser,
+    employee.teamLeadEmployee,
+    employee.assignedTL,
+    employee.tlId,
+    employee.teamLeaderId,
+  ].filter(Boolean);
+};
+
 const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
   if (typeof reference === 'string' || typeof reference === 'number') {
     return [String(reference).toLowerCase().trim()].filter(Boolean);

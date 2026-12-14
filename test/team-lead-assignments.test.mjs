@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   extractTeamLeadRecords,
+  getEmployeeTeamLeadReferences,
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
 } from '../src/utils/teamLeadUtils.js';
@@ -33,5 +34,15 @@ test('team members are collected from supported team document fields', () => {
       teamLead: { members: ['employee-3'] },
     }),
     [...members, 'employee-3'],
+  );
+});
+
+test('employee team-lead aliases are recognized when building live assignments', () => {
+  assert.deepEqual(
+    getEmployeeTeamLeadReferences({
+      teamLeaderId: 'lead-1',
+      tlId: 'lead-2',
+    }),
+    ['lead-2', 'lead-1'],
   );
 });

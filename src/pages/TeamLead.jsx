@@ -14,6 +14,7 @@ import { BASE_URL as BACKEND_URL } from "../api/config";
 import { EmployeeAvatar } from "../components/common/EmployeeAvatar.jsx";
 import {
   extractTeamLeadRecords,
+  getEmployeeTeamLeadReferences,
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
 } from "../utils/teamLeadUtils.js";
@@ -470,11 +471,6 @@ const AssignmentModal = ({
     const distinct = getDistinctAssignedEmployees(selectedEmployees, employees)
       .filter((emp) => isStrictEmployeeRole(emp));
     const distinctIds = distinct.map((emp) => String(emp._id));
-
-    if (distinctIds.length === 0) {
-      showToast("Please select at least one employee.", "error");
-      return;
-    }
 
     setSaving(true);
     try {
@@ -1315,6 +1311,8 @@ const getDesignation = (lead) => {
           if (!existing.designation && empLead.designation) existing.designation = empLead.designation;
           if (!existing.mobile && empLead.mobile) existing.mobile = empLead.mobile;
           if (!existing.phone && empLead.phone) existing.phone = empLead.phone;
+          existing.employeeId = existing.employeeId || empLead.employeeId || empLead._id;
+          existing.teamLeadEmployee = existing.teamLeadEmployee || empLead.teamLeadEmployee || empLead.teamLead;
         } else {
           mergedLeads.push(empLead);
         }
@@ -1403,22 +1401,17 @@ const getDesignation = (lead) => {
           lead.teamLeadUser,
           lead.teamLeadEmployee,
           typeof lead.teamLead === 'string' ? lead.teamLead : null
-        ].filter(Boolean).map(String).concat(getTeamLeadReferenceIds(lead));
+        ].filter(Boolean).map((id) => String(id).toLowerCase().trim())
+          .concat(getTeamLeadReferenceIds(lead).map((id) => String(id).toLowerCase().trim()));
 
         // Check if any employee directly references this lead in live API response
         const directlyAssignedEmployees = (fetchedEmployees || [])
           .filter((emp) => {
             if (!emp) return false;
-            const assignedLeadIds = [
-              emp.teamLeadId,
-              emp.teamLead,
-              emp.teamLeadUser,
-              emp.teamLeadEmployee,
-              emp.assignedTL,
-            ].flatMap((reference) => {
+            const assignedLeadIds = getEmployeeTeamLeadReferences(emp).flatMap((reference) => {
               const referenceId = getEmployeeReferenceId(reference);
               return referenceId ? [referenceId] : [];
-            }).map(String);
+            }).map((id) => String(id).toLowerCase().trim());
             return allAssociatedIds.some((id) => assignedLeadIds.includes(id));
           })
           .map(emp => String(emp._id));
