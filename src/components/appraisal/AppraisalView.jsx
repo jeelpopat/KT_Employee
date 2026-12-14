@@ -60,6 +60,7 @@ export const AppraisalView = ({ initialTab }) => {
     selfAssessmentDeadline: '', teamLeadDeadline: '', hrDeadline: '',
     adminDeadline: '', publicationDeadline: '',
   });
+  const [selectedCycle, setSelectedCycle] = useState(null);
 
   const isAdmin = userRole === 'admin';
   const isHr = userRole === 'hr';
@@ -180,6 +181,19 @@ export const AppraisalView = ({ initialTab }) => {
     }
     try {
       setSelectedRecord(await appraisalApi.getRecord(id));
+    } catch (requestError) {
+      showToast(getAppraisalErrorMessage(requestError), 'error');
+    }
+  };
+
+  const openCycle = async (cycle) => {
+    const id = getId(cycle);
+    if (!id) {
+      showToast('Cannot view this cycle: cycle ID is missing.', 'error');
+      return;
+    }
+    try {
+      setSelectedCycle(await appraisalApi.getCycle(id));
     } catch (requestError) {
       showToast(getAppraisalErrorMessage(requestError), 'error');
     }
@@ -340,7 +354,7 @@ export const AppraisalView = ({ initialTab }) => {
                 const isDraft = String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'draft';
                 return (
                   <div className="flex justify-end gap-3">
-                    <button type="button" onClick={() => openRecord(row)} className="text-xs font-semibold text-sky-700">View</button>
+                    <button type="button" onClick={() => openCycle(row)} className="text-xs font-semibold text-sky-700">View</button>
                     {(isAdmin || isHr) && isDraft && cycleId && (
                       <button type="button" disabled={loading} onClick={() => activateAppraisalCycle(row)} className="text-xs font-semibold text-emerald-700 disabled:opacity-50">
                         Activate
@@ -366,7 +380,7 @@ export const AppraisalView = ({ initialTab }) => {
           {loading ? <Loading /> : tab === 'self'
             ? records.length === 0
               ? <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-                  No appraisal record is available yet. Ask HR/Admin to activate an appraisal cycle and generate your employee record.
+                  No employee appraisal record is available yet. Draft cycles are not visible here; HR/Admin must activate the cycle, and the appraisal service must create your employee record.
                 </div>
               : <div className="space-y-3">
               {records.length > 1 && (
@@ -415,6 +429,7 @@ export const AppraisalView = ({ initialTab }) => {
       {tab === 'increments' && <IncrementPromotion records={records} onRefresh={() => load(tab)} />}
       {tab === 'reports' && <ReportsView reports={reports} loading={loading} />}
       {tab === 'audit' && <AuditView />}
+      {selectedCycle && <CycleDrawer cycle={selectedCycle} onClose={() => setSelectedCycle(null)} />}
       {selectedRecord && <RecordDrawer record={selectedRecord} role={userRole} onClose={() => setSelectedRecord(null)} onAction={submitStage} />}
     </div>
   );
@@ -602,6 +617,36 @@ const RecordDrawer = ({ record, role, onClose, onAction }) => (
         {role === 'employee' && record.status === 'Published' && <button type="button" onClick={() => onAction('acknowledge', record)} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white">Acknowledge Result</button>}
         <button type="button" onClick={() => onAction('return', record)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Return for Revision</button>
       </div>
+    </div>
+  </div>
+);
+
+const CycleDrawer = ({ cycle, onClose }) => (
+  <div className="fixed inset-0 z-[70] flex justify-end bg-slate-950/30" role="dialog" aria-modal="true">
+    <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-2xl">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+        <div><p className="text-xs text-sky-700">Appraisal Cycle</p><h2 className="text-lg font-bold text-slate-900">{getName(cycle, 'Unnamed cycle')}</h2></div>
+        <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={20} /></button>
+      </div>
+      <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+        {[
+          ['Status', cycle.status || cycle.cycleStatus || '-'],
+          ['Frequency', cycle.frequency || '-'],
+          ['Start date', cycle.startDate],
+          ['End date', cycle.endDate],
+          ['Self-assessment deadline', cycle.selfAssessmentDeadline],
+          ['Team Lead deadline', cycle.teamLeadReviewDeadline || cycle.teamLeadDeadline],
+          ['HR review deadline', cycle.hrReviewDeadline || cycle.hrDeadline],
+          ['Admin approval deadline', cycle.adminApprovalDeadline || cycle.adminDeadline],
+          ['Publication deadline', cycle.publicationDeadline],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg border border-slate-200 p-3">
+            <dt className="text-xs text-slate-500">{label}</dt>
+            <dd className="mt-1 font-semibold text-slate-800">{label.toLowerCase().includes('date') || label.toLowerCase().includes('deadline') ? formatDate(value) : value}</dd>
+          </div>
+        ))}
+      </dl>
+      {cycle.description && <p className="mt-4 whitespace-pre-wrap text-sm text-slate-600">{cycle.description}</p>}
     </div>
   </div>
 );

@@ -110,4 +110,19 @@ api.defaults.adapter = async (config) => {
 await appraisalApi.activateCycle('cycle-123');
 assert.equal(activationRequest.url, '/api/appraisals/cycles/cycle-123/activate');
 
+let cycleDetailRequest;
+api.defaults.adapter = async (config) => {
+  cycleDetailRequest = config;
+  return {
+    data: { success: true, data: { id: 'cycle-123', name: validCycle.name } },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  };
+};
+const cycleDetail = await appraisalApi.getCycle('cycle-123');
+assert.equal(cycleDetailRequest.url, '/api/appraisals/cycles/cycle-123');
+assert.equal(cycleDetail.id, 'cycle-123');
+
 console.log('Appraisal cycle validation, activation, and backend validation details pass.');

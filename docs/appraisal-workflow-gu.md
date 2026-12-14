@@ -47,6 +47,7 @@ Employee acknowledgement
 - Dates આ ક્રમમાં હોવી જોઈએ: `Start date ≤ End date ≤ Self-assessment deadline ≤ Team Lead deadline ≤ HR deadline ≤ Admin deadline ≤ Publication deadline`.
 - **Save Draft** `POST /api/appraisals/cycles` call કરે છે અને status `Draft` મોકલે છે.
 - Date-only inputs API માટે ISO datetimeમાં રૂપાંતરિત થાય છે. Deadline fields API payloadમાં `teamLeadReviewDeadline`, `hrReviewDeadline` અને `adminApprovalDeadline` નામે મોકલાય છે.
+- Cycle listનું **View** action cycle details માટે `GET /api/appraisals/cycles/:id` call કરે છે.
 
 ### 2. Draft પછી બીજાં tabs ખાલી કેમ દેખાય
 
@@ -54,6 +55,7 @@ Employee acknowledgement
 - **Employee Appraisals**, **Pending Reviews**, **HR Review** અને બીજા record tabs `GET /api/appraisals/records` માંથી individual employee appraisal records લાવે છે.
 - Admin અથવા HR cycle listમાં Draft cycle સામે **Activate** પસંદ કરી શકે છે. Confirm કર્યા પછી frontend `POST /api/appraisals/cycles/:id/activate` call કરે છે.
 - Backend activationએ eligible employees માટે appraisal records બનાવવા જરૂરી છે. Backend activation પર employee records ન બનાવે, અથવા કોઈ records બનાવાયા ન હોય, તો review tabsમાં કશું દેખાશે નહીં.
+- Employeeના **My Appraisal** tabમાં employee record જ બતાવવામાં આવે છે; draft cycle નહીં. Cycle activate થયા પછી પણ employee record ન દેખાય તો backend activation/eligibility તપાસવી જરૂરી છે.
 
 ### 3. Record બને પછીના stages
 
@@ -77,8 +79,6 @@ Employee self-assessment screen logged-in userના records માટે `GET /
 3. **Role-based queues:** Backend records employee, assigned Team Lead, HR અને Adminને યોગ્ય stage પર જ બતાવે.
 4. **Stage transitions:** દરેક submit/review/approve/publish action પછી backend status અને next responsible person અપડેટ કરે.
 5. **Notifications:** Backend/notification system stage બદલાય ત્યારે સંબંધિત userને જાણ કરે, જો આ feature જરૂરી હોય.
-6. **Cycle details:** Cycle listનું View action cycle detail endpoint `GET /api/appraisals/cycles/:id` સાથે જોડવું જોઈએ. હાલનું View `getRecord` call કરે છે, જે appraisal record માટેનું endpoint છે.
-
 ## ખાલી tab હોય તો શું તપાસવું
 
 1. Cycleનો status `Draft` છે કે active છે તે તપાસો.
@@ -88,7 +88,7 @@ Employee self-assessment screen logged-in userના records માટે `GET /
 5. User સાચા roleના tabમાં છે કે નહીં તપાસો.
 6. Screenનું **Refresh** દબાવો. Error દેખાય તો API response/server logs તપાસો.
 
-**હાલની મર્યાદા:** Frontendમાં create અને કેટલાક review actions છે, પરંતુ cycle activationનો UI flow જોડાયેલો નથી. Backend implementation આ repositoryમાં ન હોવાથી activationથી records ખરેખર બને છે કે નહીં તે backend ownerએ verify કરવું પડશે.
+**હાલની મર્યાદા:** Backend implementation આ repositoryમાં નથી. તેથી cycle activationથી employee records ખરેખર બને છે કે નહીં તે frontend testsથી ચકાસી શકાતું નથી; આ માટે backendની activation endpoint અને eligible employee data ચકાસવા પડશે.
 
 ## સંબંધિત code
 
