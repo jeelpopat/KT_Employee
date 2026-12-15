@@ -49,11 +49,50 @@ axios.defaults.adapter = async (config) => {
   };
 };
 
-const { fetchEmployeeTeamLead } = await import('../src/utils/teamLeadUtils.js');
+const {
+  fetchEmployeeTeamLead,
+  extendUserIdentifiersFromRecords,
+  getLoggedInUserIdentifiers,
+  isTeamOwnedByLead,
+} = await import('../src/utils/teamLeadUtils.js');
 
 test('employee TL lookup resolves nested team-member references', async () => {
   assert.deepEqual(await fetchEmployeeTeamLead(), {
     _id: 'team-lead-1',
     name: 'Pallav Suvagiya',
   });
+});
+
+test('team ownership matches nested authenticated employee identifiers', () => {
+  const identifiers = getLoggedInUserIdentifiers({
+    employee: {
+      user: { _id: 'nested-team-lead-user', employeeID: 'TL-EMP-42' },
+    },
+  });
+
+  assert.ok(identifiers.ids.has('nested-team-lead-user'));
+  assert.ok(identifiers.ids.has('tl-emp-42'));
+  assert.equal(isTeamOwnedByLead({
+    teamLeadEmployee: {
+      employeeId: {
+        user: { employeeID: 'TL-EMP-42' },
+      },
+    },
+  }, identifiers), true);
+
+  const resolvedIdentifiers = getLoggedInUserIdentifiers({
+    _id: 'web-login-user',
+    email: 'lead@example.com',
+  });
+  extendUserIdentifiersFromRecords(resolvedIdentifiers, [{
+    _id: 'directory-user',
+    email: 'lead@example.com',
+    employee: { employeeID: 'TL-EMP-42' },
+  }]);
+
+  assert.ok(resolvedIdentifiers.ids.has('directory-user'));
+  assert.ok(resolvedIdentifiers.ids.has('tl-emp-42'));
+  assert.equal(isTeamOwnedByLead({
+    teamLeadEmployee: { employeeID: 'TL-EMP-42' },
+  }, resolvedIdentifiers), true);
 });

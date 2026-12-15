@@ -159,6 +159,14 @@ export const getLoggedInUserIdentifiers = (currentUser) => {
     addName(tokenPayload.name);
   }
 
+  [currentUser, storedUser, tokenPayload].forEach((record) => {
+    getReferenceIdentifiers(record).forEach((identifier) => {
+      if (identifier.includes('@')) addEmail(identifier);
+      else addId(identifier);
+    });
+    getReferenceNames(record).forEach(addName);
+  });
+
   return { ids, emails, names };
 };
 
@@ -275,7 +283,7 @@ export const getEmployeeTeamLeadReferences = (employee) => {
   ].filter(Boolean);
 };
 
-const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
+function getReferenceIdentifiers(reference, visited = new Set(), depth = 0) {
   if (typeof reference === 'string' || typeof reference === 'number') {
     return [String(reference).toLowerCase().trim()].filter(Boolean);
   }
@@ -290,6 +298,9 @@ const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
     reference.employeeId,
     reference.employeeID,
     reference.empId,
+    reference.uniqueID,
+    reference.uniqueId,
+    reference.employeeCode,
     reference.email,
   ].flatMap((value) => getReferenceIdentifiers(value, visited, depth + 1));
 
@@ -297,6 +308,44 @@ const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
     identifiers.push(...getReferenceIdentifiers(reference[key], visited, depth + 1));
   }
   return identifiers;
+}
+
+function getReferenceNames(reference, visited = new Set(), depth = 0) {
+  if (!reference || typeof reference !== 'object' || visited.has(reference) || depth > 4) return [];
+  visited.add(reference);
+
+  const names = [
+    reference.name,
+    reference.fullName,
+    reference.displayName,
+    reference.employeeName,
+    reference.firstName ? `${reference.firstName} ${reference.lastName || ''}`.trim() : '',
+  ].filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim().toLowerCase());
+
+  for (const key of ['user', 'employee', 'profile', 'employeeDetails', 'userDetails']) {
+    names.push(...getReferenceNames(reference[key], visited, depth + 1));
+  }
+  return names;
+}
+
+export const extendUserIdentifiersFromRecords = (userIdent, records = []) => {
+  if (!userIdent || !Array.isArray(records)) return userIdent;
+
+  const knownIdentifiers = new Set([...userIdent.ids, ...userIdent.emails]);
+  const matchingRecords = records.filter((record) =>
+    getReferenceIdentifiers(record).some((identifier) => knownIdentifiers.has(identifier))
+  );
+
+  matchingRecords.forEach((record) => {
+    getReferenceIdentifiers(record).forEach((identifier) => {
+      if (identifier.includes('@')) userIdent.emails.add(identifier);
+      else userIdent.ids.add(identifier);
+    });
+
+    getReferenceNames(record).forEach((name) => userIdent.names.add(name));
+  });
+
+  return userIdent;
 };
 
 /**
@@ -309,6 +358,39 @@ const getReferenceIdentifiers = (reference, visited = new Set(), depth = 0) => {
 export const isTeamOwnedByLead = (teamDoc, userIdent) => {
   if (!teamDoc || !userIdent) return false;
   const { ids, emails, names = new Set() } = userIdent;
+  const ownerKeys = [
+    'teamLeadId',
+    'leadId',
+    'teamLeadUser',
+    'teamLeadEmployee',
+    'teamLead',
+    'lead',
+    'leader',
+    'teamLeader',
+    'teamLeaderId',
+    'userId',
+    'employeeId',
+    'assignedTL',
+    'createdBy',
+  ];
+  const ownerReferences = [teamDoc, teamDoc.team]
+    .filter((record) => record && typeof record === 'object')
+    .flatMap((record) => ownerKeys.map((key) => record[key]).filter(Boolean));
+  if (ownerReferences.some((reference) =>
+    getReferenceIdentifiers(reference).some((identifier) => ids.has(identifier) || emails.has(identifier)) ||
+    getReferenceNames(reference).some((name) => names.has(name))
+  )) {
+    return true;
+  }
+  const teamRecords = [teamDoc, teamDoc.team]
+    .filter((record) => record && typeof record === 'object');
+  if (teamRecords.some((record) => {
+    const leadEmail = String(record.teamLeadEmail || record.leadEmail || '').toLowerCase().trim();
+    const leadName = String(record.teamLeadName || record.leadName || '').toLowerCase().trim();
+    return (leadEmail && emails.has(leadEmail)) || (leadName && names.has(leadName));
+  })) {
+    return true;
+  }
 
   // 1. Check teamLeadId
   const tlId = teamDoc.teamLeadId || teamDoc.leadId;

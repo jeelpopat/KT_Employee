@@ -17,6 +17,8 @@ import { getHalfDayType, getTeamLeadLeaveStatus, isHalfDayLeave } from '../../ut
 import {
   getLoggedInUserIdentifiers,
   fetchTeamsList,
+  extractTeamLeadRecords,
+  extendUserIdentifiersFromRecords,
   isTeamOwnedByLead,
   extractAssignedTeamEmployees,
   isLeaveOfAssignedTeam,
@@ -444,6 +446,7 @@ export const TeamMembersView = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [userProjects, setUserProjects] = useState([]);
+  const [teamLoadError, setTeamLoadError] = useState('');
 
   const fetchMyProjectTeam = async (isSilent = false) => {
     if (!isSilent) setIsLoading(true);
@@ -486,8 +489,17 @@ export const TeamMembersView = () => {
         ? unwrapList(taskRes.value.data, ['data', 'tasks', 'items'])
         : [];
       const teams = teamsRes.status === 'fulfilled'
-        ? unwrapList(teamsRes.value.data, ['teams', 'teamLeads', 'teamLead', 'data', 'items'])
+        ? extractTeamLeadRecords(teamsRes.value.data)
         : [];
+      if (teamsRes.status === 'rejected' || teamsRes.value?.data?.success === false) {
+        const error = teamsRes.status === 'rejected'
+          ? teamsRes.reason
+          : teamsRes.value.data.message || teamsRes.value.data.error || 'Team assignment request was unsuccessful.';
+        console.error('Failed to fetch Team Lead assignments:', error);
+        setTeamLoadError('Unable to load your Team Lead assignments. Please refresh and try again.');
+      } else {
+        setTeamLoadError('');
+      }
       const users = usersRes.status === 'fulfilled'
         ? unwrapList(usersRes.value.data, ['users', 'data', 'items'])
         : [];
@@ -532,6 +544,7 @@ export const TeamMembersView = () => {
           .forEach((email) => directoryById.set(String(email).toLowerCase().trim(), record));
       };
       [...users, ...employees].forEach(indexDirectoryRecord);
+      extendUserIdentifiersFromRecords(userIdentifiers, [...users, ...employees]);
 
       await Promise.all(
         projects.map(async (p) => {
@@ -826,7 +839,7 @@ export const TeamMembersView = () => {
           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
             {search
               ? 'No teammates match your search criteria.'
-              : 'You are not currently assigned to any active project team. Once assigned to a project, your project teammates and team leader will appear here.'}
+              : teamLoadError || 'You are not currently assigned to any active project team. Once assigned to a project, your project teammates and team leader will appear here.'}
           </p>
         </div>
       ) : (
@@ -2602,6 +2615,7 @@ export const TeamLeaveManagementView = () => {
     try {
       // 1. Fetch Users directory and Teams collection simultaneously
       let uMap = {};
+      let directoryUsers = [];
       const [uRes, teamsData, holidaysRes] = await Promise.allSettled([
         api.get('/api/users/all'),
         fetchTeamsList(),
@@ -2622,6 +2636,7 @@ export const TeamLeaveManagementView = () => {
       if (uRes.status === 'fulfilled') {
         const rawUsers = uRes.value.data?.users || uRes.value.data?.data || (Array.isArray(uRes.value.data) ? uRes.value.data : []);
         if (Array.isArray(rawUsers)) {
+          directoryUsers = rawUsers;
           rawUsers.forEach(u => {
             [
               u._id, u.id, u.userId, u.userID, u.employeeId, u.employeeID,
@@ -2638,6 +2653,7 @@ export const TeamLeaveManagementView = () => {
       // 2. Identify the logged-in user's assigned team(s) from GET /api/teamLead/team
       const allTeams = teamsData.status === 'fulfilled' && Array.isArray(teamsData.value) ? teamsData.value : [];
       const userIdent = getLoggedInUserIdentifiers(user);
+      extendUserIdentifiersFromRecords(userIdent, directoryUsers);
       const myTeams = allTeams.filter(team => isTeamOwnedByLead(team, userIdent));
       setAssignedTeams(myTeams);
 

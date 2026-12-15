@@ -7,6 +7,7 @@ import {
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
   isLeaveOfAssignedTeam,
+  isTeamOwnedByLead,
 } from '../src/utils/teamLeadUtils.js';
 
 test('team lists are extracted from nested API response envelopes', () => {
@@ -16,6 +17,8 @@ test('team lists are extracted from nested API response envelopes', () => {
     teams,
   );
   assert.deepEqual(extractTeamLeadRecords({ data: { teamLeads: teams } }), teams);
+  assert.deepEqual(extractTeamLeadRecords({ data: { team: teams } }), teams);
+  assert.deepEqual(extractTeamLeadRecords({ results: teams }), teams);
 });
 
 test('team lead identity includes user and employee references', () => {
@@ -60,6 +63,33 @@ test('assigned team scope includes nested team members and matches their leave r
   assert.equal(
     isLeaveOfAssignedTeam({ employee: { _id: 'employee-user-1' } }, scope),
     true,
+  );
+});
+
+test('team ownership matches a lead nested in the team employee reference', () => {
+  const team = {
+    team: {
+      teamLeadEmployee: {
+        employeeId: {
+          user: { _id: 'lead-user-1' },
+        },
+      },
+    },
+  };
+  const userIdent = {
+    ids: new Set(['lead-user-1']),
+    emails: new Set(),
+    names: new Set(['tilak soni']),
+  };
+
+  assert.equal(isTeamOwnedByLead(team, userIdent), true);
+  assert.equal(isTeamOwnedByLead({ teamLeadName: 'Tilak Soni' }, userIdent), true);
+  assert.equal(isTeamOwnedByLead({
+    teamLeadUser: { profile: { fullName: 'Tilak Soni' } },
+  }, userIdent), true);
+  assert.equal(
+    isTeamOwnedByLead(team, { ids: new Set(['another-lead']), emails: new Set(), names: new Set() }),
+    false,
   );
 });
 
