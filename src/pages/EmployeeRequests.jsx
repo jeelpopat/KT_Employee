@@ -46,6 +46,7 @@ import { normalizeGender } from '../utils/employeeRoles';
 import { fetchTeamsList } from '../utils/teamLeadUtils';
 import {
   findEmployeeDocumentId,
+  getEmployeeList,
   getEmployeeDocumentId,
   OBJECT_ID_PATTERN,
 } from '../utils/employeeDeletion';
@@ -387,10 +388,7 @@ const EmployeeRequests = () => {
     if (directId) return directId;
 
     const response = await api.get('/api/employee/list?includeInactive=true');
-    const employeeList = response.data?.data ||
-      response.data?.employees ||
-      response.data?.employeesList ||
-      (Array.isArray(response.data) ? response.data : []);
+    const employeeList = getEmployeeList(response.data);
     return findEmployeeDocumentId(user, employeeList);
   };
 

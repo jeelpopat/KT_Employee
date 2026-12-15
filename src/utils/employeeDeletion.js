@@ -23,6 +23,24 @@ export const getEmployeeDocumentId = (user) => {
   return candidates.map(getObjectId).find(Boolean) || '';
 };
 
+export const getEmployeeList = (responseData) => {
+  const pending = [responseData];
+  const visited = new Set();
+  const listFields = ['employees', 'employeesList', 'data', 'results', 'items'];
+
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (Array.isArray(current)) return current;
+    if (!current || typeof current !== 'object' || visited.has(current)) continue;
+    visited.add(current);
+    listFields.forEach((field) => {
+      if (current[field] !== undefined) pending.push(current[field]);
+    });
+  }
+
+  return [];
+};
+
 export const findEmployeeDocumentId = (user, employeeList) => {
   const userIds = [
     user?._id,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   findEmployeeDocumentId,
+  getEmployeeList,
   getEmployeeDocumentId,
 } from '../src/utils/employeeDeletion.js';
 
@@ -19,6 +20,26 @@ assert.equal(
   ),
   inactiveEmployee._id,
   'an inactive employee can be resolved through its linked account'
+);
+
+assert.deepEqual(
+  getEmployeeList({
+    success: true,
+    data: {
+      employeesList: [inactiveEmployee],
+    },
+  }),
+  [inactiveEmployee],
+  'employee records are extracted from nested API response envelopes'
+);
+
+assert.equal(
+  findEmployeeDocumentId(
+    { _id: '64b000000000000000000002', email: 'inactive.employee@example.com' },
+    getEmployeeList({ data: { employees: [inactiveEmployee] } })
+  ),
+  inactiveEmployee._id,
+  'a linked employee ID is resolved from a nested API response'
 );
 
 assert.equal(
