@@ -39,7 +39,6 @@ export const LoginView = ({
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regRole, setRegRole] = useState('employee');
   const [regDob, setRegDob] = useState('');
   const [regBloodGroup, setRegBloodGroup] = useState('');
   const [regGender, setRegGender] = useState('');
@@ -150,6 +149,11 @@ export const LoginView = ({
       return;
     }
 
+    if (regPhone.trim() && !/^\d{10}$/.test(regPhone.trim())) {
+      setError('Phone Number must contain exactly 10 digits.');
+      return;
+    }
+
     if (!regDepartment) {
       setError('Please select a Department.');
       return;
@@ -180,7 +184,7 @@ export const LoginView = ({
     try {
       let formattedPhone = regPhone.trim();
       if (formattedPhone && !formattedPhone.startsWith('+')) {
-        formattedPhone = `+91${formattedPhone.replace(/^0+/, '')}`;
+        formattedPhone = `+91${formattedPhone}`;
       }
 
       const finalDesignation = regDesignation === 'Other'
@@ -188,11 +192,11 @@ export const LoginView = ({
         : regDesignation.trim();
 
       const payload = {
-        name: regName.trim(),
+        name: regName.trim().toLowerCase(),
         email: regEmail.trim().toLowerCase(),
         phone: formattedPhone || undefined,
         phoneNumber: formattedPhone || undefined,
-        role: regRole.toLowerCase(),
+        role: 'employee',
         dob: regDob || undefined,
         bloodGroup: regBloodGroup || undefined,
         gender: regGender || undefined,
@@ -559,8 +563,9 @@ export const LoginView = ({
                       <input
                         type="text"
                         required
+                        autoCapitalize="none"
                         value={regName}
-                        onChange={(e) => setRegName(e.target.value)}
+                        onChange={(e) => setRegName(e.target.value.toLowerCase())}
                         placeholder="e.g. Rahul Sharma"
                         className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0088cc] focus:ring-2 focus:ring-[#0088cc]/15 transition"
                       />
@@ -577,16 +582,17 @@ export const LoginView = ({
                       <input
                         type="email"
                         required
+                        autoCapitalize="none"
                         value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
+                        onChange={(e) => setRegEmail(e.target.value.toLowerCase())}
                         placeholder="name@kevalon.com"
                         className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0088cc] focus:ring-2 focus:ring-[#0088cc]/15 transition"
                       />
                     </div>
                   </div>
 
-                  {/* Row 3: Phone & Designated Role (Grid) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {/* Row 3: Phone */}
+                  <div className="grid grid-cols-1 gap-3.5">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                         Phone Number
@@ -595,29 +601,14 @@ export const LoginView = ({
                         <Phone size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
                           type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          autoComplete="tel-national"
                           value={regPhone}
-                          onChange={(e) => setRegPhone(e.target.value)}
-                          placeholder="+91 98765 43210"
+                          onChange={(e) => setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          placeholder="98765 43210"
                           className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0088cc] focus:ring-2 focus:ring-[#0088cc]/15 transition"
                         />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Role <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <Shield size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <select
-                          value={regRole}
-                          onChange={(e) => setRegRole(e.target.value)}
-                          className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-[#0088cc] focus:ring-2 focus:ring-[#0088cc]/15 transition cursor-pointer"
-                        >
-                          <option value="employee">Employee</option>
-                          <option value="teamlead">Team Leader</option>
-                          <option value="hr">HR Executive</option>
-                        </select>
                       </div>
                     </div>
                   </div>
