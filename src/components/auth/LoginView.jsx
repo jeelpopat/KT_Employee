@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Mail, Lock, Eye, EyeOff, ShieldCheck, ArrowRight, 
-  Sparkles, Shield, User, CheckCircle2, AlertCircle, Phone,
+  Shield, User, CheckCircle2, AlertCircle, Phone,
   Calendar, Briefcase, MapPin, Activity
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -56,6 +56,7 @@ export const LoginView = ({
     e.preventDefault();
     setIsLoading(true);
     setError('');
+    const loginIdentifier = email.trim().toLowerCase();
 
     // Clear previous session role, tokens and cache to prevent stale role leak
     if (typeof clearApiCache === 'function') {
@@ -67,16 +68,16 @@ export const LoginView = ({
       let response;
       try {
         response = await api.post('/api/users/login', {
-          login: email.trim(),
-          email: email.trim(),
+          login: loginIdentifier,
+          email: loginIdentifier,
           password: password,
           clientPlatform: 'web',
         });
       } catch (postErr) {
         if (postErr.response?.status === 404) {
           response = await api.post('/api/auth/login', {
-            login: email.trim(),
-            email: email.trim(),
+            login: loginIdentifier,
+            email: loginIdentifier,
             password: password,
             clientPlatform: 'web',
           });
@@ -221,7 +222,7 @@ export const LoginView = ({
       if (typeof clearApiCache === 'function') {
         clearApiCache();
       }
-      setEmail(regEmail.trim());
+      setEmail(regEmail.trim().toLowerCase());
       setRegSuccess(false);
       setMode('login');
       showToast('Registration successful. Please sign in to continue.', 'success');
@@ -270,8 +271,7 @@ export const LoginView = ({
 
         {/* Center Hero Content */}
         <div className="relative z-10 my-auto py-4 max-w-lg">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-sky-400/20 to-blue-500/20 border border-sky-300/30 text-sky-200 text-xs font-medium mb-4 backdrop-blur-xs">
-            <Sparkles size={14} className="text-sky-300 animate-spin-slow" />
+          <div className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-gradient-to-r from-sky-400/20 to-blue-500/20 border border-sky-300/30 text-sky-200 text-xs font-medium mb-4 backdrop-blur-xs">
             <span>Intelligent HRMS & Operations Portal</span>
           </div>
 
@@ -411,8 +411,9 @@ export const LoginView = ({
                     <input
                       type="text"
                       required
+                      autoCapitalize="none"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => setEmail(e.target.value.toLowerCase())}
                       placeholder="name@kevalon.com"
                       className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0088cc] focus:ring-2 focus:ring-[#0088cc]/15 transition"
                     />
