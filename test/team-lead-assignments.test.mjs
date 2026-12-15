@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractAssignedTeamEmployees,
   extractTeamLeadRecords,
   getEmployeeTeamLeadReferences,
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
+  isLeaveOfAssignedTeam,
 } from '../src/utils/teamLeadUtils.js';
 
 test('team lists are extracted from nested API response envelopes', () => {
@@ -34,6 +36,30 @@ test('team members are collected from supported team document fields', () => {
       teamLead: { members: ['employee-3'] },
     }),
     [...members, 'employee-3'],
+  );
+});
+
+test('assigned team scope includes nested team members and matches their leave requests', () => {
+  const teams = [
+    {
+      team: {
+        teamMembers: [{
+          employee: {
+            user: { _id: 'employee-user-1', email: 'member@example.com' },
+          },
+        }],
+      },
+    },
+    { teamLead: { members: ['employee-2'] } },
+  ];
+
+  const scope = extractAssignedTeamEmployees(teams);
+
+  assert.ok(scope.memberIds.has('employee-user-1'));
+  assert.ok(scope.memberIds.has('employee-2'));
+  assert.equal(
+    isLeaveOfAssignedTeam({ employee: { _id: 'employee-user-1' } }, scope),
+    true,
   );
 });
 

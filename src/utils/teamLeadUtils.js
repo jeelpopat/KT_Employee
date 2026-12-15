@@ -481,19 +481,7 @@ export const extractAssignedTeamEmployees = (myTeams, usersMap = {}) => {
 
 
   myTeams.forEach((team) => {
-    const pool = [
-      ...(Array.isArray(team.employees) ? team.employees : []),
-      ...(Array.isArray(team.assignedEmployees) ? team.assignedEmployees : []),
-      ...(Array.isArray(team.assignedMembers) ? team.assignedMembers : []),
-      ...(Array.isArray(team.teamMembers) ? team.teamMembers : []),
-      ...(Array.isArray(team.members) ? team.members : []),
-      ...(Array.isArray(team.teamEmployees) ? team.teamEmployees : []),
-      ...(Array.isArray(team.employeeIds) ? team.employeeIds : []),
-      ...(Array.isArray(team.team?.employees) ? team.team.employees : []),
-      ...(Array.isArray(team.team?.members) ? team.team.members : []),
-      ...(Array.isArray(team.user?.employees) ? team.user.employees : []),
-      ...(Array.isArray(team.teamLead?.employees) ? team.teamLead.employees : []),
-    ];
+    const pool = getTeamMemberReferences(team);
     pool.forEach(addMemberItem);
   });
 
