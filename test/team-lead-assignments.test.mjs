@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   extractAssignedTeamEmployees,
   extractTeamLeadRecords,
+  getEmployeeTeamLeadReferenceIds,
   getEmployeeTeamLeadReferences,
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
@@ -31,6 +32,22 @@ test('team lead identity includes user and employee references', () => {
   );
 });
 
+test('nested lead references expose the same user and employee IDs as live employee assignments', () => {
+  const team = {
+    teamLeadEmployee: {
+      employeeId: {
+        user: { _id: 'lead-user-1' },
+        employeeID: 'lead-employee-1',
+      },
+    },
+  };
+
+  assert.deepEqual(
+    new Set(getTeamLeadReferenceIds(team)),
+    new Set(['lead-user-1', 'lead-employee-1']),
+  );
+});
+
 test('team members are collected from supported team document fields', () => {
   const members = [{ _id: 'employee-1' }, 'employee-2'];
   assert.deepEqual(
@@ -39,6 +56,20 @@ test('team members are collected from supported team document fields', () => {
       teamLead: { members: ['employee-3'] },
     }),
     [...members, 'employee-3'],
+  );
+});
+
+test('team members are collected from populated team-lead employee references', () => {
+  const members = [{ employee: { _id: 'employee-1' } }];
+  assert.deepEqual(
+    getTeamMemberReferences({
+      teamLeadEmployee: {
+        employeeId: {
+          teamMembers: members,
+        },
+      },
+    }),
+    members,
   );
 });
 
@@ -100,5 +131,22 @@ test('employee team-lead aliases are recognized when building live assignments',
       tlId: 'lead-2',
     }),
     ['lead-2', 'lead-1'],
+  );
+});
+
+test('nested employee team-lead references resolve every lead identifier', () => {
+  const employee = {
+    teamLeadId: {
+      _id: 'assignment-ref-1',
+      employeeId: {
+        user: { _id: 'lead-user-1' },
+        employeeID: 'lead-employee-1',
+      },
+    },
+  };
+
+  assert.deepEqual(
+    new Set(getEmployeeTeamLeadReferenceIds(employee)),
+    new Set(['assignment-ref-1', 'lead-user-1', 'lead-employee-1']),
   );
 });

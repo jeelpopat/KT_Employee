@@ -14,7 +14,7 @@ import { BASE_URL as BACKEND_URL } from "../api/config";
 import { EmployeeAvatar } from "../components/common/EmployeeAvatar.jsx";
 import {
   extractTeamLeadRecords,
-  getEmployeeTeamLeadReferences,
+  getEmployeeTeamLeadReferenceIds,
   getTeamLeadReferenceIds,
   getTeamMemberReferences,
 } from "../utils/teamLeadUtils.js";
@@ -1408,10 +1408,8 @@ const getDesignation = (lead) => {
         const directlyAssignedEmployees = (fetchedEmployees || [])
           .filter((emp) => {
             if (!emp) return false;
-            const assignedLeadIds = getEmployeeTeamLeadReferences(emp).flatMap((reference) => {
-              const referenceId = getEmployeeReferenceId(reference);
-              return referenceId ? [referenceId] : [];
-            }).map((id) => String(id).toLowerCase().trim());
+            const assignedLeadIds = getEmployeeTeamLeadReferenceIds(emp)
+              .map((id) => String(id).toLowerCase().trim());
             return allAssociatedIds.some((id) => assignedLeadIds.includes(id));
           })
           .map(emp => String(emp._id));

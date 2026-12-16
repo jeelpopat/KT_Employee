@@ -239,16 +239,7 @@ export const getTeamLeadReferenceIds = (team) => {
     if (typeof reference === 'string' || typeof reference === 'number') {
       return [String(reference)];
     }
-    if (!reference || typeof reference !== 'object') return [];
-    return [
-      reference._id,
-      reference.id,
-      reference.userId,
-      reference.employeeId,
-      reference.teamLeadId,
-    ]
-      .filter((id) => typeof id === 'string' || typeof id === 'number')
-      .map(String);
+    return getReferenceIdentifiers(reference).filter((identifier) => !identifier.includes('@'));
   });
 
   return [...new Set(ids)];
@@ -257,12 +248,30 @@ export const getTeamLeadReferenceIds = (team) => {
 export const getTeamMemberReferences = (team) => {
   if (!team || typeof team !== 'object') return [];
 
-  const sources = [
-    team,
-    team.team,
-    team.teamLead,
-    team.user,
-  ].filter((source) => source && typeof source === 'object');
+  const sources = [];
+  const pending = [team];
+  const visited = new Set();
+  const relatedKeys = [
+    'team',
+    'teamLead',
+    'teamLeadUser',
+    'teamLeadEmployee',
+    'user',
+    'employee',
+    'employeeId',
+    'employeeID',
+  ];
+
+  while (pending.length > 0) {
+    const source = pending.shift();
+    if (!source || typeof source !== 'object' || visited.has(source)) continue;
+    visited.add(source);
+    sources.push(source);
+    relatedKeys.forEach((key) => {
+      if (source[key] && typeof source[key] === 'object') pending.push(source[key]);
+    });
+  }
+
   const memberKeys = ['employees', 'teamMembers', 'teamEmployees', 'members', 'assignedEmployees', 'assignedMembers', 'employeeIds'];
   return sources.flatMap((source) =>
     memberKeys.flatMap((key) => Array.isArray(source[key]) ? source[key] : [])
@@ -281,6 +290,17 @@ export const getEmployeeTeamLeadReferences = (employee) => {
     employee.tlId,
     employee.teamLeaderId,
   ].filter(Boolean);
+};
+
+export const getEmployeeTeamLeadReferenceIds = (employee) => {
+  const ids = getEmployeeTeamLeadReferences(employee).flatMap((reference) => {
+    if (typeof reference === 'string' || typeof reference === 'number') {
+      return [String(reference)];
+    }
+    return getReferenceIdentifiers(reference).filter((identifier) => !identifier.includes('@'));
+  });
+
+  return [...new Set(ids)];
 };
 
 function getReferenceIdentifiers(reference, visited = new Set(), depth = 0) {
