@@ -182,19 +182,37 @@ export const fetchTeamsList = async () => {
     let responseData = null;
 
     try {
-      const res = await api.get('/api/teamLead/team');
+      const res = await api.get('/api/teamLead/team', { timeout: 10000 });
       responseData = res.data;
     } catch (apiErr) {
+      if (
+        apiErr.response ||
+        apiErr.code === 'ECONNABORTED' ||
+        apiErr.code === 'ETIMEDOUT'
+      ) {
+        throw apiErr;
+      }
+
       // Fallback direct fetch with authorization header
       if (token) {
-        const directRes = await fetch(TEAM_API_URL, {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-        responseData = await directRes.json().catch(() => ({}));
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+        try {
+          const directRes = await fetch(TEAM_API_URL, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            signal: controller.signal,
+          });
+          if (!directRes.ok) {
+            throw new Error(`Team directory returned HTTP ${directRes.status}`);
+          }
+          responseData = await directRes.json();
+        } finally {
+          clearTimeout(timeoutId);
+        }
       }
     }
 
@@ -217,6 +235,29 @@ export const extractTeamLeadRecords = (payload, visited = new Set()) => {
     if (records.length) return records;
   }
   return [];
+};
+
+export const extractLeaveList = (responseData) => {
+  const pending = [responseData];
+  const visited = new Set();
+  const fields = ['leaves', 'history', 'requests', 'result', 'data', 'results', 'items'];
+  let emptyList = null;
+
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (Array.isArray(current)) {
+      if (current.length > 0) return current;
+      emptyList = current;
+      continue;
+    }
+    if (!current || typeof current !== 'object' || visited.has(current)) continue;
+    visited.add(current);
+    fields.forEach((field) => {
+      if (current[field] !== undefined) pending.push(current[field]);
+    });
+  }
+
+  return emptyList || [];
 };
 
 export const getTeamLeadReferenceIds = (team) => {
@@ -289,6 +330,9 @@ export const getEmployeeTeamLeadReferences = (employee) => {
     employee.assignedTL,
     employee.tlId,
     employee.teamLeaderId,
+    employee.teamLeader,
+    employee.reportingManager,
+    employee.manager,
   ].filter(Boolean);
 };
 

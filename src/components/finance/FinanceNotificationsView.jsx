@@ -13,8 +13,8 @@ import {
 } from 'lucide-react';
 import api from '../../api/axios.js';
 import { useApp } from '../../context/AppContext.jsx';
-import { pathToTab } from '../../utils/navigation.js';
 import { showToast } from '../common/Toast.jsx';
+import { openNotificationDestination } from '../../utils/notificationNavigation.js';
 
 const getNotificationId = (notification) => String(notification?._id || notification?.id || '');
 
@@ -77,7 +77,7 @@ const getNotificationStyle = (notification) => {
 };
 
 export default function FinanceNotificationsView() {
-  const { setCurrentTab } = useApp();
+  const { setCurrentTab, userRole } = useApp();
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [activeTab, setActiveTab] = useState('all');
@@ -228,10 +228,12 @@ export default function FinanceNotificationsView() {
 
   const openNotification = (notification) => {
     if (!notification.isRead) markAsRead(notification);
-    if (!notification.link) return;
-    const tab = pathToTab[notification.link];
-    if (tab && setCurrentTab) setCurrentTab(tab);
-    navigate(notification.link);
+    openNotificationDestination({
+      notification,
+      role: userRole,
+      navigate,
+      setCurrentTab,
+    });
   };
 
   return (

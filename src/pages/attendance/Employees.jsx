@@ -39,6 +39,7 @@ import {
   matchesEmployeeDepartment,
   matchesEmployeeRole
 } from "../../utils/employeeRoles";
+import api from "../../api/axios.js";
 import { BASE_URL } from "../../api/config";
 import {
   createEmployeeEmploymentStatusRequest,
@@ -112,6 +113,34 @@ const formatLastLogin = (value) => {
     });
 };
 
+const getApiList = (payload, collectionFields) => {
+  const pending = [payload];
+  const visited = new Set();
+  const fields = [...collectionFields, "data", "results", "items"];
+  let emptyList = null;
+
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (Array.isArray(current)) {
+      if (current.length > 0) return current;
+      emptyList = current;
+      continue;
+    }
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    fields.forEach((field) => {
+      if (current[field] !== undefined) pending.push(current[field]);
+    });
+  }
+
+  return emptyList || [];
+};
+
+const normalizeIdentity = (value) => {
+  const identity = value && typeof value === "object" ? value._id || value.id : value;
+  return String(identity || "").trim().toLowerCase();
+};
+
 const getEmployeeUserId = (employee) => {
   const candidate = employee?.userId || employee?.userID;
   const id = candidate && typeof candidate === "object"
@@ -143,6 +172,7 @@ export default function Employees() {
   const { confirm, confirmationDialog } = useConfirm();
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -222,6 +252,7 @@ export default function Employees() {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const employeeRecordsRef = useRef([]);
+  const employeeFetchInProgressRef = useRef(false);
 
   const [formData, setFormData] = useState(initialFormData);
 
@@ -280,90 +311,83 @@ export default function Employees() {
   }, [showModal]);
 
   const fetchEmployees = async (isSilent = false) => {
+    if (employeeFetchInProgressRef.current) return false;
+    employeeFetchInProgressRef.current = true;
+
     try {
-      if (!isSilent) setLoading(true);
+      if (!isSilent) {
+        setLoading(true);
+        setLoadError("");
+      }
 
-      const token = localStorage.getItem("auth_token") || localStorage.getItem("token");
-
-      const res = await fetch(
-        `${API_BASE}/users/all`,
-        {
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
+      const [usersResponse, employeesResponse, rolesResponse, activityResponse] = await Promise.allSettled([
+        api.get("/api/users/all", { timeout: 15000, skipCache: true }),
+        api.get("/api/employee/list", { timeout: 15000, skipCache: true }),
+        api.get("/api/role", { timeout: 15000, skipCache: true }),
+        api.get("/api/users/login-activity", { timeout: 15000, skipCache: true }),
+      ]);
+      const readList = async (result, endpoint, fields) => {
+        if (result.status === "rejected") throw result.reason;
+        const payload = result.value.data;
+        if (payload?.success === false) {
+          throw new Error(payload.message || `${endpoint} returned an unsuccessful response`);
         }
-      );
+        return getApiList(payload, fields);
+      };
 
-      if (!res.ok) throw new Error(`Failed to fetch users (HTTP ${res.status})`);
-      const data = await res.json();
-      const users = Array.isArray(data)
-        ? data
-        : data.users || data.data || data.employees || [];
-      if (!Array.isArray(users)) {
-        throw new Error(data.message || "Unexpected users response");
+      let users = [];
+      let usersError = null;
+      try {
+        users = await readList(usersResponse, "/users/all", ["users", "employees"]);
+      } catch (error) {
+        usersError = error;
+        console.warn("Could not load users for the employee directory:", error?.message);
       }
 
       let employeeRecords = [];
+      let employeeRecordsError = null;
+      let roleNamesById = new Map();
+      let activities = [];
+
       try {
-        const employeeRes = await fetch(`${API_BASE}/employee/list`, {
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
-        if (employeeRes.ok) {
-          const employeeData = await employeeRes.json();
-          const records = Array.isArray(employeeData)
-            ? employeeData
-            : employeeData.employees || employeeData.data || employeeData.employeesList || [];
-          if (Array.isArray(records)) {
-            employeeRecords = records;
-            employeeRecordsRef.current = records;
-          }
-        } else {
-          console.warn(`Could not load employee status records (HTTP ${employeeRes.status})`);
-        }
-      } catch (employeeError) {
-        console.warn("Could not load employee status records:", employeeError?.message);
+        employeeRecords = await readList(employeesResponse, "/employee/list", ["employees", "employeesList", "employeeList"]);
+        employeeRecordsRef.current = employeeRecords;
+      } catch (error) {
+        employeeRecordsError = error;
+        console.warn("Could not load employee records:", error?.message);
       }
 
-      let roleNamesById = new Map();
+      if (usersError && employeeRecordsError) {
+        const describeError = (error) => {
+          const status = error?.response?.status;
+          return status ? `HTTP ${status}` : error?.message || "request failed";
+        };
+        throw new Error(
+          `Employee APIs failed — /users/all: ${describeError(usersError)}; ` +
+          `/employee/list: ${describeError(employeeRecordsError)}.`
+        );
+      }
+
       try {
-        const rolesRes = await fetch(`${API_BASE}/role`, {
-          headers: {
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
-        if (rolesRes.ok) {
-          const rolesData = await rolesRes.json();
-          const roles = Array.isArray(rolesData)
-            ? rolesData
-            : rolesData.roles || rolesData.data || [];
-          roleNamesById = new Map(
-            roles.map((role) => [
-              String(role?._id || role?.id || role?.role_id || role?.roleID || "").toLowerCase(),
-              String(role?.roleName || role?.name || role?.title || role?.displayName || "").trim(),
-            ]).filter(([id, name]) => id && name)
-          );
-        }
-      } catch (roleError) {
-        console.warn("Could not resolve employee roles:", roleError?.message);
+        const roles = await readList(rolesResponse, "/role", ["roles"]);
+        roleNamesById = new Map(
+          roles.map((role) => [
+            String(role?._id || role?.id || role?.role_id || role?.roleID || "").toLowerCase(),
+            String(role?.roleName || role?.name || role?.title || role?.displayName || "").trim(),
+          ]).filter(([id, name]) => id && name)
+        );
+      } catch (error) {
+        console.warn("Could not resolve employee roles:", error?.message);
       }
 
       const loginActivityByUserId = new Map();
       try {
-        const activityRes = await fetch(`${API_BASE}/users/login-activity`, {
-          headers: {
-            ...(token ? { Authorization: "Bearer " + token } : {}),
-          },
-        });
-        if (!activityRes.ok) throw new Error(`Failed to fetch login activity (HTTP ${activityRes.status})`);
-        const activityData = await activityRes.json();
-        const activities = activityData.data || [];
+        activities = await readList(activityResponse, "/users/login-activity", ["activities", "loginActivities"]);
         activities.forEach((activity) => {
           if (activity.userId) loginActivityByUserId.set(String(activity.userId).toLowerCase(), activity);
         });
-      } catch (activityError) {
-        console.warn("Could not load employee login activity:", activityError?.message);
+      } catch (error) {
+        console.warn("Could not load employee login activity:", error?.message);
       }
 
       const normalizedUsers = users.map((user) => {
@@ -371,10 +395,6 @@ export default function Employees() {
         const record = nestedUser && typeof nestedUser === "object"
           ? { ...nestedUser, ...user }
           : user;
-        const normalizeIdentity = (value) => {
-          const identity = value && typeof value === "object" ? value._id || value.id : value;
-          return String(identity || "").trim().toLowerCase();
-        };
         const userId = normalizeIdentity(record?._id || record?.id || record?.userID || record?.userId);
         const loginActivity = loginActivityByUserId.get(userId);
         const employeeId = normalizeIdentity(record?.employeeID || record?.employeeId || record?.uniqueID || record?.employeeCode);
@@ -503,12 +523,15 @@ export default function Employees() {
         });
 
       setEmployees(filterOutUnknownUsers([...normalizedUsers, ...unmatchedEmployees]));
+      if (!isSilent) setLoadError("");
       return true;
     } catch (error) {
       console.error("Fetch employees error:", error);
+      if (!isSilent) setLoadError(error.message || "Could not load employee data. Please try again.");
       return false;
     } finally {
       if (!isSilent) setLoading(false);
+      employeeFetchInProgressRef.current = false;
     }
   };
 
@@ -1383,14 +1406,17 @@ export default function Employees() {
               <Users className="w-7 h-7" />
             </div>
             <h3 className="text-base font-bold text-slate-800 font-poppins">
-              {searchTerm || filterStatus !== "all" || filterDepartment !== "all" || filterRole !== "all" || filterEmployeeRole !== "all"
+              {loadError
+                ? "Employee Data Unavailable"
+                : searchTerm || filterStatus !== "all" || filterDepartment !== "all" || filterRole !== "all" || filterEmployeeRole !== "all"
                 ? "No Results Found"
                 : "No Employees Found"}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 font-poppins">
-              {searchTerm || filterStatus !== "all" || filterDepartment !== "all" || filterRole !== "all" || filterEmployeeRole !== "all"
+              {loadError ||
+                (searchTerm || filterStatus !== "all" || filterDepartment !== "all" || filterRole !== "all" || filterEmployeeRole !== "all"
                 ? "Try adjusting your search keywords or filter options."
-                : "Add your first employee to get started."}
+                : "Add your first employee to get started.")}
             </p>
           </div>
         ) : (

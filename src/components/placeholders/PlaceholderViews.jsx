@@ -18,9 +18,11 @@ import {
   getLoggedInUserIdentifiers,
   fetchTeamsList,
   extractTeamLeadRecords,
+  extractLeaveList,
   extendUserIdentifiersFromRecords,
   isTeamOwnedByLead,
   extractAssignedTeamEmployees,
+  getEmployeeTeamLeadReferenceIds,
   isLeaveOfAssignedTeam,
   isProjectAssignedToLead,
 } from '../../utils/teamLeadUtils.js';
@@ -2509,25 +2511,6 @@ export const TeamTaskManagementView = () => {
 };
 
 // 11. TEAM LEAVE MANAGEMENT (Team Leader #4) - Live API integration with strict assigned-team scoping
-const extractLeaveList = (responseData) => {
-  const candidates = [
-    responseData,
-    responseData?.data,
-    responseData?.leaves,
-    responseData?.history,
-    responseData?.requests,
-    responseData?.result,
-    responseData?.data?.leaves,
-    responseData?.data?.history,
-    responseData?.data?.requests,
-    responseData?.data?.result,
-  ];
-
-  return candidates.find((candidate) => Array.isArray(candidate) && candidate.length > 0) ||
-    candidates.find(Array.isArray) ||
-    [];
-};
-
 export const TeamLeaveManagementView = () => {
   const { user } = useApp();
   const [leaves, setLeaves] = useState([]);
@@ -2535,7 +2518,10 @@ export const TeamLeaveManagementView = () => {
   const [usersMap, setUsersMap] = useState({});
   const [assignedTeams, setAssignedTeams] = useState([]);
   const [assignedEmployeesCount, setAssignedEmployeesCount] = useState(0);
+  const [usingEmployeeAssignmentFallback, setUsingEmployeeAssignmentFallback] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [leaveLoadError, setLeaveLoadError] = useState('');
+  const leaveFetchInProgressRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [filterTab, setFilterTab] = useState('pending'); // 'pending' | 'all' | 'approved' | 'rejected'
   const [searchQuery, setSearchQuery] = useState('');
@@ -2611,15 +2597,45 @@ export const TeamLeaveManagementView = () => {
 
   // Fetch Live Leaves and User Directory with Team Scope filter
   const fetchLeaves = async (isSilent = false) => {
-    if (!isSilent) setIsLoading(true);
+    if (leaveFetchInProgressRef.current) return false;
+    leaveFetchInProgressRef.current = true;
+    if (!isSilent) {
+      setIsLoading(true);
+      setLeaveLoadError('');
+    }
+
     try {
-      // 1. Fetch Users directory and Teams collection simultaneously
+      const fetchLeaveRecords = async () => {
+        try {
+          const response = await api.get('/api/leave/all', { timeout: 15000 });
+          return extractLeaveList(response.data);
+        } catch (primaryError) {
+          try {
+            const response = await api.get('/api/employee-panel/leaves/history', { timeout: 15000 });
+            return extractLeaveList(response.data);
+          } catch (fallbackError) {
+            const describeError = (error) => {
+              const status = error?.response?.status;
+              return status ? `HTTP ${status}` : error?.message || 'request failed';
+            };
+            throw new Error(
+              `Leave APIs failed — /api/leave/all: ${describeError(primaryError)}; ` +
+              `/api/employee-panel/leaves/history: ${describeError(fallbackError)}.`
+            );
+          }
+        }
+      };
+
+      // Load the leave list independently so a slow team lookup cannot delay it.
       let uMap = {};
       let directoryUsers = [];
-      const [uRes, teamsData, holidaysRes] = await Promise.allSettled([
-        api.get('/api/users/all'),
+      let employeeRecords = [];
+      const [uRes, employeeRes, teamsData, holidaysRes, leavesResult] = await Promise.allSettled([
+        api.get('/api/users/all', { timeout: 10000 }),
+        api.get('/api/employee/list', { timeout: 10000 }),
         fetchTeamsList(),
-        api.get('/api/holiday/all')
+        api.get('/api/holiday/all', { timeout: 10000 }),
+        fetchLeaveRecords(),
       ]);
 
       if (holidaysRes.status === 'fulfilled') {
@@ -2634,52 +2650,85 @@ export const TeamLeaveManagementView = () => {
       }
 
       if (uRes.status === 'fulfilled') {
-        const rawUsers = uRes.value.data?.users || uRes.value.data?.data || (Array.isArray(uRes.value.data) ? uRes.value.data : []);
+        const rawUsers = uRes.value.data?.users ||
+          uRes.value.data?.data?.users ||
+          uRes.value.data?.data ||
+          (Array.isArray(uRes.value.data) ? uRes.value.data : []);
         if (Array.isArray(rawUsers)) {
           directoryUsers = rawUsers;
-          rawUsers.forEach(u => {
-            [
-              u._id, u.id, u.userId, u.userID, u.employeeId, u.employeeID,
-              u.empId, u.uniqueID, u.uniqueId, u.employeeCode,
-            ].filter(Boolean).forEach(id => {
-              uMap[String(id).toLowerCase().trim()] = u;
-            });
-            if (u.email) uMap[u.email.toLowerCase().trim()] = u;
-          });
-          setUsersMap(uMap);
         }
+      } else {
+        console.warn('Could not load user directory for team leave approvals:', uRes.reason);
       }
 
-      // 2. Identify the logged-in user's assigned team(s) from GET /api/teamLead/team
+      if (employeeRes.status === 'fulfilled') {
+        const rawEmployees = employeeRes.value.data?.employees ||
+          employeeRes.value.data?.employeesList ||
+          employeeRes.value.data?.data?.employees ||
+          employeeRes.value.data?.data ||
+          (Array.isArray(employeeRes.value.data) ? employeeRes.value.data : []);
+        if (Array.isArray(rawEmployees)) employeeRecords = rawEmployees;
+      } else {
+        console.warn('Could not load employee records for team leave approvals:', employeeRes.reason);
+      }
+
+      const directoryRecords = [...directoryUsers, ...employeeRecords];
+      directoryRecords.forEach((record) => {
+        if (!record || typeof record !== 'object') return;
+        [
+          record._id, record.id, record.userId, record.userID,
+          record.employeeId, record.employeeID, record.empId,
+          record.uniqueID, record.uniqueId, record.employeeCode,
+        ].filter(Boolean).forEach((id) => {
+          uMap[String(id).toLowerCase().trim()] = record;
+        });
+        if (record.email) uMap[record.email.toLowerCase().trim()] = record;
+      });
+      setUsersMap(uMap);
+
+      // Identify the signed-in lead and enforce assigned-team scoping.
       const allTeams = teamsData.status === 'fulfilled' && Array.isArray(teamsData.value) ? teamsData.value : [];
       const userIdent = getLoggedInUserIdentifiers(user);
-      extendUserIdentifiersFromRecords(userIdent, directoryUsers);
+      extendUserIdentifiersFromRecords(userIdent, directoryRecords);
       const myTeams = allTeams.filter(team => isTeamOwnedByLead(team, userIdent));
       setAssignedTeams(myTeams);
 
-      const teamScope = extractAssignedTeamEmployees(myTeams, uMap);
-      setAssignedEmployeesCount(teamScope.memberIds.size);
-
-      // 3. Fetch leaves
-      let allLeavesList = [];
-      try {
-        const res = await api.get('/api/leave/all');
-        allLeavesList = extractLeaveList(res.data);
-      } catch (err1) {
-        try {
-          const res2 = await api.get('/api/employee-panel/leaves/history');
-          allLeavesList = extractLeaveList(res2.data);
-        } catch (err2) {
-          console.warn('Could not load leaves:', err2);
+      let teamScope = extractAssignedTeamEmployees(myTeams, uMap);
+      let usingFallback = false;
+      if (teamScope.memberIds.size === 0 && teamScope.memberEmails.size === 0 && teamScope.memberNames.size === 0) {
+        const leadIdentifiers = new Set([...userIdent.ids, ...userIdent.names]);
+        const assignedEmployees = directoryRecords.filter((record) =>
+          getEmployeeTeamLeadReferenceIds(record).some((id) =>
+            leadIdentifiers.has(String(id).toLowerCase().trim())
+          )
+        );
+        if (assignedEmployees.length > 0) {
+          teamScope = extractAssignedTeamEmployees([{ teamMembers: assignedEmployees }], uMap);
+          usingFallback = true;
         }
       }
+      setAssignedEmployeesCount(teamScope.memberIds.size);
+      setUsingEmployeeAssignmentFallback(usingFallback);
 
-      // 4. CRITICAL RULE: Leave requests go ONLY to that employee's TL, not to all TLs
-      // Only keep leaves from employees assigned to this Team Lead's team!
-      const myTeamLeaves = allLeavesList.filter(l => isLeaveOfAssignedTeam(l, teamScope, uMap));
+      if (leavesResult.status === 'rejected') {
+        throw leavesResult.reason;
+      }
+
+      const myTeamLeaves = leavesResult.value.filter((leave) =>
+        isLeaveOfAssignedTeam(leave, teamScope, uMap)
+      );
       setLeaves(myTeamLeaves);
+      setLeaveLoadError('');
+      return true;
+    } catch (error) {
+      console.error('Could not load team leave requests:', error);
+      if (!isSilent) {
+        setLeaveLoadError(error?.message || 'Leave requests could not be loaded. Please try again.');
+      }
+      return false;
     } finally {
       if (!isSilent) setIsLoading(false);
+      leaveFetchInProgressRef.current = false;
     }
   };
 
@@ -2885,6 +2934,13 @@ export const TeamLeaveManagementView = () => {
             Requests forward to HR upon your approval
           </span>
         </div>
+      ) : usingEmployeeAssignmentFallback ? (
+        <div className="flex items-center gap-2 p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-800">
+          <Users size={16} className="text-indigo-600 shrink-0" />
+          <span>
+            Team directory is unavailable; your verified employee assignments are being used to scope leave requests ({assignedEmployeesCount} members).
+          </span>
+        </div>
       ) : !isLoading ? (
         <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
           <AlertCircle size={16} className="text-amber-600 shrink-0" />
@@ -2948,6 +3004,19 @@ export const TeamLeaveManagementView = () => {
       {/* Applications List */}
       {isLoading ? (
         <LoadingScreen message="Loading team leave requests..." />
+      ) : leaveLoadError ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-8 text-center">
+          <AlertCircle size={32} className="mx-auto text-rose-600" />
+          <h3 className="mt-2 text-sm font-bold text-rose-800">Leave requests could not be loaded</h3>
+          <p className="mt-1 text-xs text-rose-700">{leaveLoadError}</p>
+          <button
+            type="button"
+            onClick={() => fetchLeaves(false)}
+            className="mt-3 rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-800"
+          >
+            Try again
+          </button>
+        </div>
       ) : filteredLeaves.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-lg p-12 text-center space-y-2">
           <CheckCircle2 size={36} className="text-emerald-500 mx-auto" />

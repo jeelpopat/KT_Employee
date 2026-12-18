@@ -30,6 +30,7 @@ import {
   isAttendanceRequestPending
 } from '../../utils/attendanceApproval.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
+import { filterAndSortAnnouncements, getNextAnnouncementExpiry } from '../../utils/announcementUtils.js';
 
 const parseBirthdayDate = (value) => {
   if (!value) return null;
@@ -217,6 +218,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
   const [tasksStats, setTasksStats] = useState({ todo: 0, inProgress: 0, completed: 0 });
   const [leaveBalance, setLeaveBalance] = useState('--');
   const [announcements, setAnnouncements] = useState([]);
+  const [announcementClock, setAnnouncementClock] = useState(() => Date.now());
   const [currentAnnIndex, setCurrentAnnIndex] = useState(0);
   const [holidays, setHolidays] = useState([]);
   const [upcomingBirthdays, setUpcomingBirthdays] = useState([]);
@@ -290,16 +292,39 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     }
   }, [quickActionsHeight]);
 
+  const activeAnnouncements = useMemo(
+    () => filterAndSortAnnouncements(announcements, announcementClock),
+    [announcements, announcementClock]
+  );
+
   const displayedAnnouncements = useMemo(() => {
-    return (announcements || []).slice(0, visibleAnnouncementsLimit);
-  }, [announcements, visibleAnnouncementsLimit]);
+    return activeAnnouncements.slice(0, visibleAnnouncementsLimit);
+  }, [activeAnnouncements, visibleAnnouncementsLimit]);
+
+  useEffect(() => {
+    const revalidate = () => setAnnouncementClock(Date.now());
+    window.addEventListener('focus', revalidate);
+    document.addEventListener('visibilitychange', revalidate);
+
+    const nextExpiry = getNextAnnouncementExpiry(announcements, Date.now());
+    let timerId = null;
+    if (nextExpiry !== null) {
+      timerId = window.setTimeout(revalidate, Math.max(0, Math.min(nextExpiry - Date.now(), 2147483647)));
+    }
+
+    return () => {
+      window.removeEventListener('focus', revalidate);
+      document.removeEventListener('visibilitychange', revalidate);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [announcements, announcementClock]);
 
   // --- Announcement Controls ---
   const handlePrevAnnouncement = () => {
-    setCurrentAnnIndex((prev) => (prev === 0 ? announcements.length - 1 : prev - 1));
+    setCurrentAnnIndex((prev) => (prev === 0 ? activeAnnouncements.length - 1 : prev - 1));
   };
   const handleNextAnnouncement = () => {
-    setCurrentAnnIndex((prev) => (prev + 1) % announcements.length);
+    setCurrentAnnIndex((prev) => (prev + 1) % activeAnnouncements.length);
   };
 
   // Helper to ensure valid and absolute photo URL
@@ -1300,17 +1325,30 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     try {
       const effectiveId = resolvedUserId || actualUserIdRef.current || user?.employee?._id || user?._id || user?.id || user?.user?._id;
 
-      // 1. Fetch Dashboard Overview
+      // Dashboard overview and announcements are independent; load them together.
       let dData = {};
-      try {
-        const dashRes = await api.get('/api/employee-panel/dashboard');
+      const [dashboardResult, announcementsResult] = await Promise.allSettled([
+        api.get('/api/employee-panel/dashboard'),
+        api.get('/api/notification/announcement/all'),
+      ]);
+
+      if (dashboardResult.status === 'fulfilled') {
+        const dashRes = dashboardResult.value;
         dData = dashRes.data?.data || dashRes.data || {};
         setUpcomingBirthdays(getCurrentMonthBirthdaysFromUsers(dData.upcomingBirthdays || []));
         if (dData.leaveSummary?.remainingLeave !== undefined) {
           setLeaveBalance(`${dData.leaveSummary.remainingLeave} Days`);
         }
-      } catch (dashErr) {
-        console.warn("Dashboard stats fetch:", dashErr);
+      } else {
+        console.warn('Dashboard stats fetch:', dashboardResult.reason);
+      }
+
+      if (announcementsResult.status === 'fulfilled') {
+        const annRes = announcementsResult.value;
+        if (annRes.data?.success && Array.isArray(annRes.data?.data)) {
+          setAnnouncements(annRes.data.data);
+          setAnnouncementClock(Date.now());
+        }
       }
 
       // Use the compact dashboard response rather than downloading every user and document.
@@ -1332,12 +1370,6 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
           cleanPhotoUrl(item.profilePhoto || item.photoUrl || item.avatar || '')
       }));
       setTeamOnLeave(resolvedTeamOnLeave);
-
-      // 4. Fetch announcements separately; the dashboard already includes holidays.
-      try {
-        const annRes = await api.get('/api/notification/announcement/all');
-        if (annRes.data?.success && annRes.data?.data) setAnnouncements(annRes.data.data);
-      } catch (e) { }
 
       const holidayList = Array.isArray(dData.upcomingHolidays) ? dData.upcomingHolidays : [];
       const today = new Date();
@@ -2329,16 +2361,16 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <Bell size={16} className="text-indigo-600" /> Announcements
             </h2>
-            {announcements.length > 0 && (
+            {activeAnnouncements.length > 0 && (
               <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/70 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider">
-                {announcements.length} Updates
+                {activeAnnouncements.length} Updates
               </span>
             )}
           </div>
           <div className="p-0 flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 custom-scrollbar flex flex-col">
             {isDataLoading ? (
               <div className="flex justify-center p-8"><Loader2 size={24} className="animate-spin text-slate-400" /></div>
-            ) : announcements.length === 0 ? (
+            ) : activeAnnouncements.length === 0 ? (
               <div className="text-center p-8">
                 <Bell size={24} className="text-slate-300 mx-auto mb-2" />
                 <p className="text-xs text-slate-400">No announcements.</p>

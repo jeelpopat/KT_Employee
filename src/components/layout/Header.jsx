@@ -15,6 +15,7 @@ import { tabToPath, pathToTab } from '../../utils/navigation.js';
 import { useConfirm } from '../common/ConfirmDialog.jsx';
 import { showToast } from '../common/Toast.jsx';
 import { getWebPushToken } from '../../services/webPushNotifications.js';
+import { openNotificationDestination } from '../../utils/notificationNavigation.js';
 
 let notificationAudio;
 
@@ -538,14 +539,13 @@ export const Header = ({ onSignOut }) => {
     if (!item.isRead) {
       handleAdminMarkAsRead(id);
     }
-    setIsNotificationsOpen(false);
-    if (item.link) {
-      navigate(item.link);
-      const targetTab = pathToTab[item.link] || pathToTab[item.link.replace(/^\//, '')];
-      if (targetTab && setCurrentTab) {
-        setCurrentTab(targetTab);
-      }
-    }
+    openNotificationDestination({
+      notification: item,
+      role: userRole,
+      navigate,
+      setCurrentTab,
+      closeDropdown: () => setIsNotificationsOpen(false),
+    });
   };
 
   useEffect(() => {
@@ -900,6 +900,20 @@ export const Header = ({ onSignOut }) => {
     } catch (error) {
       console.error('Failed to mark all employee notifications as read:', error);
     }
+  };
+
+  const handleEmployeeNotificationClick = (notification) => {
+    const id = notification?._id || notification?.id;
+    if (id && !notification.isRead) {
+      handleEmployeeMarkAsRead(id);
+    }
+    openNotificationDestination({
+      notification,
+      role: userRole,
+      navigate,
+      setCurrentTab,
+      closeDropdown: () => setIsNotificationsOpen(false),
+    });
   };
 
   const filteredEmployeeNotifications = employeeNotifications.filter((n) => {
@@ -1517,7 +1531,7 @@ export const Header = ({ onSignOut }) => {
                         filteredEmployeeNotifications.map((notif) => (
                           <div
                             key={notif._id}
-                            onClick={() => !notif.isRead && handleEmployeeMarkAsRead(notif._id)}
+                            onClick={() => handleEmployeeNotificationClick(notif)}
                             className={`p-3 sm:p-3.5 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50/80 transition-colors ${!notif.isRead ? 'bg-indigo-50/30' : ''
                               }`}
                           >

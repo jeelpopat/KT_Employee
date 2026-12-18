@@ -26,7 +26,7 @@ export const getEmployeeDocumentId = (user) => {
 export const getEmployeeList = (responseData) => {
   const pending = [responseData];
   const visited = new Set();
-  const listFields = ['employees', 'employeesList', 'data', 'results', 'items'];
+  const listFields = ['employees', 'employeesList', 'employeeList', 'data', 'results', 'items'];
 
   while (pending.length > 0) {
     const current = pending.shift();
@@ -49,18 +49,33 @@ export const findEmployeeDocumentId = (user, employeeList) => {
     user?.userID,
   ].map(getReferenceId).filter(Boolean);
   const email = String(user?.email || '').trim().toLowerCase();
-  const employeeCode = String(user?.employeeID || user?.employeeCode || user?.uniqueID || '').trim().toLowerCase();
+  const employeeCode = String(
+    user?.employeeID ||
+    user?.employeeCode ||
+    user?.employeeId ||
+    user?.uniqueID ||
+    ''
+  ).trim().toLowerCase();
   const employeeName = getEmployeeName(user);
   const employees = (Array.isArray(employeeList) ? employeeList : [])
-    .filter((employee) => employee && getObjectId(employee._id || employee.id));
+    .filter((employee) => employee && getEmployeeRecordId(employee));
 
   const matches = (predicate) => {
     const matchingEmployees = employees.filter(predicate);
     return matchingEmployees.length === 1 ? matchingEmployees[0] : null;
   };
+  const employeeDocumentIds = [
+    getEmployeeDocumentId(user),
+    user?.employeeId,
+    user?.employeeID,
+  ].map(getObjectId).filter(Boolean);
   const matchingEmployee =
+    (employeeDocumentIds.length > 0 && matches((employee) =>
+      employeeDocumentIds.includes(getEmployeeRecordId(employee).toLowerCase())
+    )) ||
     (userIds.length > 0 && matches((employee) => {
-      const linkedUserIds = [employee.user, employee.userId, employee.userID]
+      const linkedUserIds = getEmployeeSources(employee)
+        .flatMap((source) => [source.user, source.userId, source.userID])
         .map(getReferenceId)
         .filter(Boolean);
       return linkedUserIds.some((id) => userIds.includes(id));
@@ -69,8 +84,36 @@ export const findEmployeeDocumentId = (user, employeeList) => {
     (employeeCode && matches((employee) => getEmployeeCode(employee) === employeeCode)) ||
     (employeeName && matches((employee) => getEmployeeName(employee) === employeeName));
 
-  return getObjectId(matchingEmployee?._id || matchingEmployee?.id);
+  return getEmployeeRecordId(matchingEmployee);
 };
+
+const getEmployeeRecordId = (employee) => {
+  const candidates = [
+    employee?._id,
+    employee?.id,
+    employee?.employee?._id,
+    employee?.employee?.id,
+    employee?.employeeRecord?._id,
+    employee?.employeeRecord?.id,
+    employee?.employeeId?._id,
+    employee?.employeeId?.id,
+    employee?.employeeID?._id,
+    employee?.employeeID?.id,
+  ];
+  return candidates.map(getObjectId).find(Boolean) || '';
+};
+
+const getEmployeeSources = (record) => [
+  record,
+  record?.employee,
+  record?.employeeRecord,
+  record?.employeeId,
+  record?.employeeID,
+  record?.user,
+  record?.userId,
+  record?.userID,
+  record?.profile,
+].filter((value) => value && typeof value === 'object');
 
 const getReferenceId = (value) => {
   const id = value && typeof value === 'object' ? value._id || value.id : value;
@@ -81,27 +124,31 @@ const normalizeName = (value) => String(value || '').trim().toLowerCase().replac
 
 const getEmployeeName = (record) => {
   if (!record || typeof record !== 'object') return '';
-  const nestedUser = record.user || record.userId || record.userID;
-  const names = [record, nestedUser].filter((value) => value && typeof value === 'object');
-  for (const value of names) {
-    const name = value.name || value.fullName || [value.firstName, value.lastName].filter(Boolean).join(' ');
+  for (const value of getEmployeeSources(record)) {
+    const name = value.name ||
+      value.fullName ||
+      [value.firstName, value.lastName].filter(Boolean).join(' ') ||
+      value.user?.name ||
+      value.user?.fullName;
     const normalizedName = normalizeName(name);
     if (normalizedName) return normalizedName;
   }
   return '';
 };
 
-const getEmployeeEmail = (employee) => String(
-  employee.email ||
-  employee.user?.email ||
-  employee.userId?.email ||
-  employee.userID?.email ||
-  ''
-).trim().toLowerCase();
+const getEmployeeEmail = (employee) => {
+  for (const source of getEmployeeSources(employee)) {
+    const email = source.email || source.user?.email || source.userId?.email || source.userID?.email;
+    if (email) return String(email).trim().toLowerCase();
+  }
+  return '';
+};
 
-const getEmployeeCode = (employee) => String(
-  employee.employeeID ||
-  employee.employeeCode ||
-  employee.employeeId ||
-  ''
-).trim().toLowerCase();
+const getEmployeeCode = (employee) => {
+  for (const source of getEmployeeSources(employee)) {
+    const code = [source.employeeID, source.employeeCode, source.employeeId]
+      .find((value) => typeof value === 'string' || typeof value === 'number');
+    if (code !== undefined) return String(code).trim().toLowerCase();
+  }
+  return '';
+};

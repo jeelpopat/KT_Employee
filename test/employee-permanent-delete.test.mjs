@@ -33,6 +33,16 @@ assert.deepEqual(
   'employee records are extracted from nested API response envelopes'
 );
 
+assert.deepEqual(
+  getEmployeeList({
+    data: {
+      employeeList: [inactiveEmployee],
+    },
+  }),
+  [inactiveEmployee],
+  'employee records are extracted from the employeeList response envelope'
+);
+
 assert.equal(
   findEmployeeDocumentId(
     { _id: '64b000000000000000000002', email: 'inactive.employee@example.com' },
@@ -92,6 +102,48 @@ assert.equal(
   ]),
   '',
   'ambiguous name matches do not select an arbitrary employee record'
+);
+
+const employeeWithVerifiedRawId = {
+  _id: '64b000000000000000000016',
+  fullName: 'Duplicate Name',
+};
+assert.equal(
+  findEmployeeDocumentId(
+    { employeeId: employeeWithVerifiedRawId._id, name: 'Duplicate Name' },
+    [
+      employeeWithVerifiedRawId,
+      { _id: '64b000000000000000000017', fullName: 'Duplicate Name' },
+    ]
+  ),
+  employeeWithVerifiedRawId._id,
+  'a raw employeeId is accepted only when it exactly matches a database employee record'
+);
+
+const nestedEmployeeRecord = {
+  employeeId: {
+    _id: '64b000000000000000000014',
+    employeeCode: 'EMP-105',
+    userId: { _id: '64b000000000000000000015' },
+  },
+};
+
+assert.equal(
+  findEmployeeDocumentId(
+    { _id: '64b000000000000000000015', employeeCode: 'EMP-105' },
+    [nestedEmployeeRecord]
+  ),
+  nestedEmployeeRecord.employeeId._id,
+  'a nested employee record ID resolves through its linked account and employee code'
+);
+
+assert.equal(
+  findEmployeeDocumentId(
+    { employeeCode: 'EMP-104' },
+    [{ _id: inactiveEmployee._id, employeeId: 'EMP-104' }]
+  ),
+  inactiveEmployee._id,
+  'legacy employeeId code fields are used to resolve the database record'
 );
 
 console.log('Employee permanent-delete identifier tests passed.');

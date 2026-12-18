@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractLeaveList,
   extractAssignedTeamEmployees,
   extractTeamLeadRecords,
   getEmployeeTeamLeadReferenceIds,
@@ -10,6 +11,12 @@ import {
   isLeaveOfAssignedTeam,
   isTeamOwnedByLead,
 } from '../src/utils/teamLeadUtils.js';
+
+test('leave requests are extracted from nested API response envelopes', () => {
+  const leaves = [{ _id: 'leave-1' }];
+  assert.deepEqual(extractLeaveList({ success: true, data: { result: { leaves } } }), leaves);
+  assert.deepEqual(extractLeaveList({ data: { history: [] } }), []);
+});
 
 test('team lists are extracted from nested API response envelopes', () => {
   const teams = [{ _id: 'team-1' }];
@@ -97,6 +104,24 @@ test('assigned team scope includes nested team members and matches their leave r
   );
 });
 
+test('employee assignment records provide a safe team scope if the team directory is unavailable', () => {
+  const leadIdentifiers = new Set(['lead-user-1']);
+  const employeeRecords = [
+    { _id: 'member-user-1', teamLeadId: 'lead-user-1' },
+    { _id: 'other-user-1', teamLeadId: 'another-lead' },
+  ];
+  const assignedEmployees = employeeRecords.filter((employee) =>
+    getEmployeeTeamLeadReferenceIds(employee).some((id) =>
+      leadIdentifiers.has(String(id).toLowerCase().trim())
+    )
+  );
+  const scope = extractAssignedTeamEmployees([{ teamMembers: assignedEmployees }]);
+
+  assert.deepEqual(assignedEmployees.map((employee) => employee._id), ['member-user-1']);
+  assert.equal(isLeaveOfAssignedTeam({ employeeId: 'member-user-1' }, scope), true);
+  assert.equal(isLeaveOfAssignedTeam({ employeeId: 'other-user-1' }, scope), false);
+});
+
 test('team ownership matches a lead nested in the team employee reference', () => {
   const team = {
     team: {
@@ -129,8 +154,9 @@ test('employee team-lead aliases are recognized when building live assignments',
     getEmployeeTeamLeadReferences({
       teamLeaderId: 'lead-1',
       tlId: 'lead-2',
+      reportingManager: 'lead-3',
     }),
-    ['lead-2', 'lead-1'],
+    ['lead-2', 'lead-1', 'lead-3'],
   );
 });
 
