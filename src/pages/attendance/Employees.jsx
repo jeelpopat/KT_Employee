@@ -22,9 +22,12 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
+  FileText,
+  ExternalLink,
 } from "lucide-react";
 import { useConfirm } from "../../components/common/ConfirmDialog";
 import Toast from "../../components/common/Toast";
+import { useApp } from "../../context/AppContext.jsx";
 import {
   getEmploymentStatus,
   filterOutUnknownUsers,
@@ -45,6 +48,12 @@ import {
   createEmployeeEmploymentStatusRequest,
   isEmployeeInactive
 } from "../../utils/employeeEmployment";
+import {
+  extractEmployeeDocuments,
+  filterEmployeeDocumentsForEmployee,
+  getEmployeeDocumentLabel,
+  getEmployeeDocumentUrl,
+} from "../../utils/employeeDocuments.js";
 
 const API_BASE = `${BASE_URL}/api`;
 
@@ -168,7 +177,21 @@ const isAdminSession = () => {
   return false;
 };
 
+const canReviewEmployeeDocuments = (role) => {
+  const normalizedRole = String(role || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+  return ["admin", "administrator", "super admin", "superadmin", "hr"].includes(normalizedRole);
+};
+
+const getDocumentRequestError = (error) => {
+  const status = error?.response?.status;
+  return status ? `HTTP ${status}` : error?.message || "request failed";
+};
+
+const isSafeDocumentUrl = (url) =>
+  /^(https?:\/\/|\/|blob:|data:(application\/pdf|image\/))/i.test(String(url || "").trim());
+
 export default function Employees() {
+  const { userRole } = useApp();
   const { confirm, confirmationDialog } = useConfirm();
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -189,6 +212,12 @@ export default function Employees() {
   });
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [canResetPasswords] = useState(isAdminSession);
+  const [documentsEmployee, setDocumentsEmployee] = useState(null);
+  const [employeeDocuments, setEmployeeDocuments] = useState([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsError, setDocumentsError] = useState("");
+  const documentsRequestIdRef = useRef(0);
+  const canViewEmployeeDocuments = canReviewEmployeeDocuments(userRole);
 
   const showToast = (message, type = "success") => {
     setToast({ message, type });
@@ -602,6 +631,81 @@ export default function Employees() {
       (id) => id && /^[0-9a-f]{24}$/i.test(String(id).trim()) && String(id).trim() !== String(empObj._id || empObj.userId)
     );
     return validCandidate || candidates.find(Boolean) || empObj._id;
+  };
+
+  const closeEmployeeDocuments = () => {
+    documentsRequestIdRef.current += 1;
+    setDocumentsEmployee(null);
+    setEmployeeDocuments([]);
+    setDocumentsError("");
+    setDocumentsLoading(false);
+  };
+
+  const openEmployeeDocuments = async (employee) => {
+    if (!canViewEmployeeDocuments) return;
+
+    const requestId = documentsRequestIdRef.current + 1;
+    documentsRequestIdRef.current = requestId;
+    setDocumentsEmployee(employee);
+    setEmployeeDocuments([]);
+    setDocumentsError("");
+    setDocumentsLoading(true);
+
+    const employeeRecordId = resolveEmployeeRecordId(employee);
+    const [employeeResult, allDocumentsResult] = await Promise.allSettled([
+      employeeRecordId
+        ? api.get(`/api/employee/documents/${encodeURIComponent(employeeRecordId)}`, {
+            timeout: 10000,
+            skipCache: true,
+          })
+        : Promise.reject(new Error("Employee record ID is unavailable.")),
+      api.get("/api/document", { timeout: 10000, skipCache: true }),
+    ]);
+
+    if (requestId !== documentsRequestIdRef.current) return;
+
+    const employeeError = employeeResult.status === "rejected"
+      ? employeeResult.reason
+      : employeeResult.value.data?.success === false
+        ? new Error(employeeResult.value.data.message || "The employee document endpoint returned an unsuccessful response.")
+        : null;
+    const allDocumentsError = allDocumentsResult.status === "rejected"
+      ? allDocumentsResult.reason
+      : allDocumentsResult.value.data?.success === false
+        ? new Error(allDocumentsResult.value.data.message || "The document library returned an unsuccessful response.")
+        : null;
+    const successfulResults = [employeeError, allDocumentsError].filter((error) => !error);
+    if (successfulResults.length === 0) {
+      setDocumentsError(
+        `Could not load documents — employee documents: ${getDocumentRequestError(employeeError)}; ` +
+        `document library: ${getDocumentRequestError(allDocumentsError)}.`
+      );
+      setDocumentsLoading(false);
+      return;
+    }
+
+    const scopedDocuments = !employeeError
+      ? extractEmployeeDocuments(employeeResult.value.data)
+      : [];
+    const allDocuments = !allDocumentsError
+      ? filterEmployeeDocumentsForEmployee(
+          extractEmployeeDocuments(allDocumentsResult.value.data),
+          employee
+        )
+      : [];
+    const uniqueDocuments = new Map();
+    [...scopedDocuments, ...allDocuments].forEach((document) => {
+      const key = String(
+        document?._id ||
+        document?.id ||
+        document?.documentId ||
+        `${getEmployeeDocumentUrl(document)}|${getEmployeeDocumentLabel(document)}`
+      );
+      if (key !== "|Uploaded document") uniqueDocuments.set(key, document);
+    });
+
+    setEmployeeDocuments([...uniqueDocuments.values()]);
+    setDocumentsLoading(false);
   };
 
   // =========================
@@ -1558,6 +1662,17 @@ export default function Employees() {
                         {/* ACTION */}
                         <td className="px-3 py-3 whitespace-nowrap">
                           <div className="flex items-center gap-1.5 font-poppins">
+                            {canViewEmployeeDocuments && (
+                              <button
+                                type="button"
+                                onClick={() => openEmployeeDocuments(emp)}
+                                title={`View uploaded documents for ${displayName}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-violet-700 hover:text-violet-900 hover:bg-violet-50 rounded-md transition-colors cursor-pointer font-poppins"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Documents</span>
+                              </button>
+                            )}
                             {/* EDIT */}
                             <button
                               type="button"
@@ -1751,6 +1866,17 @@ export default function Employees() {
                       </span>
 
                       <div className="flex items-center gap-1.5">
+                        {canViewEmployeeDocuments && (
+                          <button
+                            type="button"
+                            onClick={() => openEmployeeDocuments(emp)}
+                            title={`View uploaded documents for ${displayName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-violet-700 hover:text-violet-900 hover:bg-violet-50 rounded-md transition-colors cursor-pointer font-poppins"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Documents</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleEditEmployee(emp)}
@@ -2178,6 +2304,113 @@ export default function Employees() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {documentsEmployee && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs font-poppins"
+          role="presentation"
+          onClick={closeEmployeeDocuments}
+        >
+          <section
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="employee-documents-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div>
+                <h2 id="employee-documents-title" className="text-lg font-bold text-slate-900">
+                  Uploaded Documents
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {documentsEmployee.name || documentsEmployee.fullName || documentsEmployee.email || "Employee"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeEmployeeDocuments}
+                aria-label="Close employee documents"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div className="min-h-40 space-y-3 overflow-y-auto p-5 sm:p-6">
+              {documentsLoading ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading employee documents...
+                </div>
+              ) : documentsError ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+                  <p>{documentsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => openEmployeeDocuments(documentsEmployee)}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-800"
+                  >
+                    <RefreshCw size={13} />
+                    Try again
+                  </button>
+                </div>
+              ) : employeeDocuments.length === 0 ? (
+                <div className="py-12 text-center">
+                  <FileText className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-2 text-sm font-semibold text-slate-700">No uploaded documents found</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Documents uploaded to this employee profile will appear here.
+                  </p>
+                </div>
+              ) : (
+                employeeDocuments.map((document, index) => {
+                  const fileUrl = getEmployeeDocumentUrl(document);
+                  const label = getEmployeeDocumentLabel(document);
+                  const uploadedAt = document.uploadedAt || document.updatedAt || document.createdAt;
+
+                  return (
+                    <article
+                      key={String(document._id || document.id || document.documentId || `${label}-${index}`)}
+                      className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="rounded-lg bg-violet-50 p-2 text-violet-700">
+                          <FileText size={18} />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">{label}</h3>
+                          <p className="mt-1 truncate text-xs text-slate-500">
+                            {document.fileName || document.file?.fileName || document.documentType || "Employee document"}
+                          </p>
+                          {uploadedAt && (
+                            <p className="mt-1 text-xs text-slate-400">
+                              Uploaded {formatLastLogin(uploadedAt)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      {fileUrl && isSafeDocumentUrl(fileUrl) ? (
+                        <a
+                          href={fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#034665] px-3 py-2 text-xs font-semibold text-white hover:bg-[#02364d]"
+                        >
+                          View file
+                          <ExternalLink size={13} />
+                        </a>
+                      ) : (
+                        <span className="shrink-0 text-xs text-slate-400">File unavailable</span>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
         </div>
       )}
 

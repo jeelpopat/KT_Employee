@@ -1871,7 +1871,7 @@ export const AppProvider = ({ children }) => {
     }
   };
 
-  const updateUserProfile = (updated) => {
+  const updateUserProfile = useCallback((updated) => {
     setUser(prev => {
       const resolvedName = updated.name || updated.fullName || resolveEmployeeName(updated) || prev?.name;
       const merged = {
@@ -1889,7 +1889,7 @@ export const AppProvider = ({ children }) => {
       }
       return merged;
     });
-  };
+  }, []);
 
   const refreshUserProfile = async () => {
     const token = localStorage.getItem('auth_token');
