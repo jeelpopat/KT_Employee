@@ -19,13 +19,13 @@ for (const action of [checkIn, breakIn, breakOut, checkOut]) {
 }
 
 assert.equal(requests.length, 4);
-for (const request of requests) {
+for (const [index, request] of requests.entries()) {
   const body = typeof request.data === 'string' ? JSON.parse(request.data) : request.data;
-  assert.deepEqual(body, {});
   assert.equal(request.headers.get('x-client-platform'), 'web');
   assert.equal('latitude' in body, false);
   assert.equal('longitude' in body, false);
   assert.equal('accuracy' in body, false);
+  assert.deepEqual(body, index === 0 ? { approvalRequired: true } : {});
 }
 
-console.log('Web attendance requests omit GPS coordinates and accuracy.');
+console.log('Web check-in requests require approval; web attendance requests omit GPS data.');

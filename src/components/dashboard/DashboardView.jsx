@@ -1949,7 +1949,8 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     if (!actionsAvailable.canCheckIn) return;
     await handleAttendanceAction('/api/attendance/check-in', {
       officeStartTime: "10:00",
-      presentHours: 8
+      presentHours: 8,
+      approvalRequired: true
     }, 'check_in');
   };
 
