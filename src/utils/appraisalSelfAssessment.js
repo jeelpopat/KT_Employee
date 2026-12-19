@@ -10,6 +10,7 @@ const SELF_ASSESSMENT_FIELDS = [
   'improvements',
   'challenges',
   'futureGoals',
+  'supportingEvidence',
   'comments',
 ];
 
@@ -53,6 +54,7 @@ export const buildSelfAssessmentPayload = ({
   fields,
   criteriaRatings,
   requiredCriteria,
+  ratingRange = { min: 1, max: 5 },
 }) => {
   if (!String(recordId || '').trim()) {
     throw new Error('Cannot save self-assessment: appraisal record ID is missing.');
@@ -65,6 +67,12 @@ export const buildSelfAssessmentPayload = ({
   }
   if (!draft && requiredCriteria.some((criterion) => !criteriaRatings?.[criterion])) {
     throw new Error('Rate every required criterion before submitting the assessment.');
+  }
+  if (!draft && requiredCriteria.some((criterion) => {
+    const rating = Number(criteriaRatings?.[criterion]);
+    return !Number.isFinite(rating) || rating < ratingRange.min || rating > ratingRange.max;
+  })) {
+    throw new Error(`Ratings must be between ${ratingRange.min} and ${ratingRange.max}.`);
   }
 
   return {

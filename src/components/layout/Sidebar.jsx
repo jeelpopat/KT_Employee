@@ -696,6 +696,7 @@ export const Sidebar = ({ onSignOut }) => {
         { tab: 'appraisal-team', label: 'Team Appraisals', icon: TeamMembersIcon },
         { tab: 'appraisal-pending', label: 'Pending Reviews', icon: CheckInsIcon },
         { tab: 'appraisal-history', label: 'Review History', icon: AttendanceLogsIcon },
+        { tab: 'appraisal-self', label: 'My Appraisal', icon: CheckInsIcon },
       ]
     },
     {

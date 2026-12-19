@@ -95,3 +95,14 @@ Employee self-assessment screen logged-in userના records માટે `GET /
 - Cycle form, create flow અને record stages: `src/components/appraisal/AppraisalView.jsx`
 - Appraisal API methods અને API payload mapping: `src/services/appraisalService.js`
 - Cycle form validation: `src/utils/appraisalCycleValidation.js`
+
+## તાજેતરના Web frontend સુધારા
+
+- Dashboard counters હવે backendમાં count ન હોય ત્યારે પણ `0` બતાવે છે; unavailable response error તરીકે રહે છે.
+- Nested `data`/`result`/`payload` list responses અને pagination metadata normalize થાય છે.
+- Cycle editing, real report tables/charts/CSV export, read-only audit table, stage-specific review forms અને pagination ઉપલબ્ધ છે.
+- Search debounce, request cancellation, stale response protection, focus/reconnect refresh અને 60-second refresh fallback ઉમેરાયા છે.
+- TL માટે self-appraisal route ઉમેરાયો છે અને પોતાના record સુધી જ list filter થાય છે.
+- Backendની પરવાનગી વિનાની eligibility/reviewer/scoring configuration અને increment approval માટે કોઈ અનુમાનિત API payload ઉમેરાયો નથી.
+
+API mappings, response envelopes, synchronization behavior અને બાકી backend dependencies માટે [Appraisal frontend API integration](./APPRAISAL_FRONTEND_API.md) જુઓ.

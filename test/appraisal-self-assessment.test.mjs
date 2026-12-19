@@ -36,6 +36,7 @@ const savedFormValues = getSelfAssessmentFormValues({
 });
 assert.equal(savedFormValues.fields.achievements, 'Completed the rollout');
 assert.equal(savedFormValues.fields.futureGoals, 'Mentor a teammate');
+assert.equal(savedFormValues.fields.supportingEvidence, '');
 assert.equal(savedFormValues.fields.completedTasks, '');
 assert.deepEqual(savedFormValues.criteriaRatings, { 'Work Quality': 5 });
 assert.equal(
@@ -79,6 +80,18 @@ assert.throws(
     requiredCriteria,
   }),
   /every required criterion/i
+);
+assert.throws(
+  () => buildSelfAssessmentPayload({
+    recordId: record.id,
+    record,
+    draft: false,
+    fields: {},
+    criteriaRatings: { 'Work Quality': 6, Teamwork: 3 },
+    requiredCriteria,
+    ratingRange: { min: 1, max: 5 },
+  }),
+  /between 1 and 5/i
 );
 
 let saveRequest;

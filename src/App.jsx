@@ -271,8 +271,8 @@ const MainLayout = ({ handleSignOut }) => {
       case 'team-deductions': return <EmployeeDeductionsView key="team-deductions" initialTab="team-requests" />;
       case 'my-deductions': return <EmployeeDeductionsView key="my-deductions" initialTab="my-deductions" />;
       case 'deduction-reports': return <DeductionReportsView />;
-      case 'appraisal-dashboard': return <AppraisalView initialTab="dashboard" />;
-      case 'appraisal-cycles': return <AppraisalView initialTab="cycles" />;
+      case 'appraisal-dashboard': return <AppraisalView key={`appraisal-dashboard:${userRole}:${userId}`} initialTab="dashboard" />;
+      case 'appraisal-cycles': return <AppraisalView key={`appraisal-cycles:${userRole}:${userId}`} initialTab="cycles" />;
       case 'appraisal-records':
       case 'appraisal-team':
       case 'appraisal-pending':
@@ -285,6 +285,7 @@ const MainLayout = ({ handleSignOut }) => {
       case 'appraisal-hr':
         return (
           <AppraisalView
+            key={`${currentTab}:${userRole}:${userId}`}
             initialTab={
               currentTab === 'appraisal-cycles' ? 'cycles'
                 : currentTab === 'appraisal-team' || currentTab === 'appraisal-records' ? 'records'

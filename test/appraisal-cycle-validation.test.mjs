@@ -6,7 +6,9 @@ import {
 import api from '../src/api/axios.js';
 import {
   appraisalApi,
+  getAppraisalFieldErrors,
   getAppraisalErrorMessage,
+  normalizeAppraisalCollection,
 } from '../src/services/appraisalService.js';
 
 const validCycle = {
@@ -69,6 +71,18 @@ assert.equal(
     },
   }),
   'publicationDeadline: Required'
+);
+assert.deepEqual(getAppraisalFieldErrors({
+  response: { data: { errors: [{ field: 'name', message: 'Required' }] } },
+}), { name: 'Required' });
+assert.deepEqual(
+  normalizeAppraisalCollection({
+    data: { data: { records: [{ id: 'record-1' }] }, pagination: { page: 2, limit: 1, total: 3 } },
+  }),
+  {
+    items: [{ id: 'record-1' }],
+    pagination: { page: 2, limit: 1, total: 3 },
+  }
 );
 
 let createCycleRequest;
