@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { BASE_URL } from './config.js';
+import { isTokenExpired } from '../utils/auth.js';
 export { BASE_URL, API_BASE_URL, getApiUrl } from './config.js';
 
 // In-memory cache store: Map<cacheKey, { data, status, statusText, headers, expiresAt }>
@@ -223,15 +224,24 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error?.response?.status === 401) {
+    const token = (() => {
+      try {
+        return localStorage.getItem('auth_token') || localStorage.getItem('token');
+      } catch {
+        return null;
+      }
+    })();
+
+    if (error?.response?.status === 401 && token && isTokenExpired(token)) {
       try {
         localStorage.removeItem('auth_token');
         localStorage.removeItem('token');
         localStorage.removeItem('auth_user');
       } catch {}
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      clearApiCache();
+      if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('app_session_expired'));
-        window.location.replace('/');
+        if (window.location.pathname !== '/') window.location.replace('/');
       }
     }
     return Promise.reject(error);

@@ -16,6 +16,7 @@ import { useConfirm } from '../common/ConfirmDialog.jsx';
 import { showToast } from '../common/Toast.jsx';
 import { getWebPushToken } from '../../services/webPushNotifications.js';
 import { openNotificationDestination } from '../../utils/notificationNavigation.js';
+import { filterAndSortAnnouncements } from '../../utils/announcementUtils.js';
 
 let notificationAudio;
 
@@ -277,7 +278,7 @@ export const Header = ({ onSignOut }) => {
       if (!response.ok || !data.success || !Array.isArray(data.data)) {
         throw new Error(data.message || `Failed to fetch announcements (HTTP ${response.status})`);
       }
-      setAnnouncements(data.data);
+      setAnnouncements(filterAndSortAnnouncements(data.data));
     } catch (error) {
       console.error('Could not load all announcements:', error);
       showToast(error.message || 'Could not load announcements.', 'error');
@@ -367,9 +368,9 @@ export const Header = ({ onSignOut }) => {
           console.error('Announcement fetch error:', e);
         }
 
-        const sortedAnn = announcementsList
-          .filter((item) => item && (item.title || item.message))
-          .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        const sortedAnn = filterAndSortAnnouncements(
+          announcementsList.filter((item) => item && (item.title || item.message))
+        );
 
         setAnnouncements(sortedAnn);
 
@@ -416,29 +417,28 @@ export const Header = ({ onSignOut }) => {
 
         // Fetch upcoming holidays
         try {
-          const holRes = await fetch(`${BASE_URL}/api/holiday/current-month`);
-          if (holRes.ok) {
-            const holData = await holRes.json();
-            const holList = Array.isArray(holData)
-              ? holData
-              : holData.data || holData.holidays || holData.currentMonthHolidays || [];
-            holList.forEach((h) => {
-              const id = `holiday_${h._id || h.id || h.holidayName}`;
-              unifiedList.push({
-                _id: id,
-                id: id,
-                title: `Upcoming Holiday: ${h.holidayName || h.name || 'Holiday'}`,
-                message: `Office Holiday on ${h.holidayDate ? new Date(h.holidayDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'this month'}`,
-                type: 'HOLIDAY',
-                category: 'announcement',
-                isRead: readIds.has(id),
-                createdAt: h.createdAt || new Date(),
-                link: '/attendance/holidays',
-              });
+          const holRes = await api.get('/api/holiday/current-month', { timeout: 15000, ttl: 0 });
+          const holData = holRes.data;
+          if (holData?.success === false) throw new Error(holData.message || 'Holiday request failed');
+          const holList = Array.isArray(holData)
+            ? holData
+            : holData.data || holData.holidays || holData.currentMonthHolidays || [];
+          holList.forEach((h) => {
+            const id = `holiday_${h._id || h.id || h.holidayName}`;
+            unifiedList.push({
+              _id: id,
+              id: id,
+              title: `Upcoming Holiday: ${h.holidayName || h.name || 'Holiday'}`,
+              message: `Office Holiday on ${h.holidayDate ? new Date(h.holidayDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : 'this month'}`,
+              type: 'HOLIDAY',
+              category: 'announcement',
+              isRead: readIds.has(id),
+              createdAt: h.createdAt || new Date(),
+              link: '/attendance/holidays',
             });
-          }
-        } catch (e) {
-          // ignore
+          });
+        } catch (error) {
+          console.warn('Upcoming holiday notifications could not be loaded:', error);
         }
       }
 
@@ -447,7 +447,14 @@ export const Header = ({ onSignOut }) => {
       }
 
       // Apply read status from local storage
-      const listWithReadStatus = unifiedList.map((item) => {
+      const seenNotificationIds = new Set();
+      const listWithReadStatus = unifiedList.filter((item) => {
+        const key = getNotificationKey(item);
+        if (!key) return true;
+        if (seenNotificationIds.has(key)) return false;
+        seenNotificationIds.add(key);
+        return true;
+      }).map((item) => {
         const itemId = item.id || item._id;
         return {
           ...item,

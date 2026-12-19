@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { useConfirm } from "../../components/common/ConfirmDialog";
 import { showToast } from "../../components/common/Toast";
+import api from "../../api/axios.js";
 import {
   isFinanceOrExcludedUser,
   filterOutFinanceUsers,
@@ -1996,11 +1997,11 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
         // IMPORTANT: Edit uses one single PUT request with the complete
         // project payload, exactly like the New Project form.
         // Backend route expected: PUT /api/projectManage/project/:id
-        await axios.put(`${BASE_URL}/${id}`, payload);
+        await api.put(`/api/projectManage/project/${id}`, payload);
 
         showToast("Project updated successfully.", "success");
       } else {
-        await axios.post(`${BASE_URL}/create`, payload);
+        await api.post("/api/projectManage/project/create", payload);
         showToast("Project created successfully.", "success");
       }
 

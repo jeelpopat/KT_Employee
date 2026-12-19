@@ -27,6 +27,40 @@ export const decodeToken = (token) => {
   }
 };
 
+export const getUserCompanyId = (user, authToken) => {
+  let claims = null;
+  try {
+    const token = authToken || localStorage.getItem("auth_token") || localStorage.getItem("token");
+    claims = decodeToken(token);
+  } catch (error) {
+    console.warn("Could not read the authentication token for company scope:", error);
+  }
+
+  const activeAccess = user?.companyAccess?.find((access) => access?.isActive);
+  const candidates = [
+    user?.companyId,
+    user?.company,
+    user?.activeCompanyId,
+    user?.employee?.companyId,
+    user?.employee?.company,
+    user?.profile?.companyId,
+    user?.user?.companyId,
+    activeAccess?.companyId,
+    claims?.companyId,
+    claims?.company,
+    claims?.user?.companyId,
+    claims?.employee?.companyId,
+  ];
+
+  return candidates.map((value) => {
+    if (typeof value === "string" || typeof value === "number") return String(value).trim();
+    if (value && typeof value === "object") {
+      return String(value._id || value.id || value.companyId || "").trim();
+    }
+    return "";
+  }).find(Boolean) || "";
+};
+
 /**
  * Checks whether a JWT token is expired
  * @param {string} token 
@@ -347,22 +381,31 @@ export const validateUserSession = async () => {
       userObj.employee?.role?._id || (typeof userObj.employee?.role === 'string' && /^[0-9a-fA-F]{24}$/.test(userObj.employee?.role) ? userObj.employee?.role : '');
 
     if ((!liveRole || liveRole === 'employee') && rawRoleId && /^[0-9a-fA-F]{24}$/.test(String(rawRoleId).trim())) {
-      try {
-        const roleRes = await fetch(`${BASE_URL}/api/role`, {
-          headers: { "Authorization": `Bearer ${token}` }
-        });
-        if (roleRes.ok) {
-          const rData = await roleRes.json();
-          const rList = rData.data || rData.roles || (Array.isArray(rData) ? rData : []);
-          const matched = rList.find(r => r._id === rawRoleId || r.id === rawRoleId);
-          if (matched) {
-            const matchedName = matched.roleName || matched.name || matched.title;
-            if (matchedName) {
-              liveRole = normalizeRole(matchedName);
+      const companyId = getUserCompanyId(userObj, token);
+      if (!companyId) {
+        console.warn("Cannot resolve role ID because the signed-in company could not be determined.");
+      } else {
+        try {
+          const roleUrl = new URL(`${BASE_URL}/api/role`);
+          roleUrl.searchParams.set("companyId", companyId);
+          const roleRes = await fetch(roleUrl.toString(), {
+            headers: { "Authorization": `Bearer ${token}` }
+          });
+          if (roleRes.ok) {
+            const rData = await roleRes.json();
+            const rList = rData.data || rData.roles || (Array.isArray(rData) ? rData : []);
+            const matched = rList.find(r => r._id === rawRoleId || r.id === rawRoleId);
+            if (matched) {
+              const matchedName = matched.roleName || matched.name || matched.title;
+              if (matchedName) {
+                liveRole = normalizeRole(matchedName);
+              }
             }
           }
+        } catch (error) {
+          console.warn("Could not resolve the authenticated user's role:", error);
         }
-      } catch (e) { }
+      }
     }
 
     if (!liveRole && storedRole) {

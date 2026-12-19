@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import api, { clearApiCache } from '../api/axios.js';
-import { clearAuth, normalizeRole } from '../utils/auth.js';
+import { clearAuth, getUserCompanyId, normalizeRole } from '../utils/auth.js';
 import { getProgressForStatus } from '../utils/taskUtils.js';
 import {
   breakIn,
@@ -50,7 +50,7 @@ export const getRealAuthUserId = (u) => {
       if (isValidObjectId(parsed?.id)) return parsed.id;
       if (isValidObjectId(parsed?.userId)) return parsed.userId;
     }
-    const token = localStorage.getItem('auth_token');
+    const token = localStorage.getItem('auth_token') || localStorage.getItem('token');
     if (token && token.includes('.')) {
       const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
       if (isValidObjectId(payload?.id)) return payload.id;
@@ -1461,54 +1461,27 @@ export const AppProvider = ({ children }) => {
       // 5. Check if currentRole is a MongoDB ID (24-character hex string) - look up only if resolvedRoleName is not already known
       if (!resolvedRoleName && typeof currentRole === 'string' && /^[a-fA-F0-9]{24}$/.test(currentRole.trim())) {
         const roleId = currentRole.trim();
-        let roleFound = false;
+        const companyId = getUserCompanyId(candidate);
 
-        // Try 5a: Get all roles via GET /api/role
-        try {
-          const allRolesRes = await api.get('/api/role');
-          const list = allRolesRes.data?.data || allRolesRes.data?.roles || (Array.isArray(allRolesRes.data) ? allRolesRes.data : []);
-          if (Array.isArray(list) && list.length > 0) {
-            const matched = list.find(r => r._id === roleId || r.id === roleId);
-            if (matched) {
-              rawRoleData = matched;
-              resolvedRoleName = matched.roleName || matched.name || matched.title || '';
-              permissions = matched.permissions || [];
-              roleFound = true;
-            }
-          }
-        } catch (err1) {
-          console.warn('GET /api/role lookup error:', err1);
-        }
-
-        // Try 5b: Direct fetch via /api/role/get/:id
-        if (!roleFound) {
+        // Resolve IDs from the supported role collection endpoint.
+        if (!companyId) {
+          console.warn('Cannot resolve role ID because the signed-in company could not be determined.');
+        } else {
           try {
-            const res = await api.get(`/api/role/get/${roleId}`);
-            const fetched = res.data?.data || res.data?.role || res.data;
-            if (fetched) {
-              rawRoleData = fetched;
-              resolvedRoleName = fetched?.roleName || fetched?.name || fetched?.title || '';
-              permissions = fetched?.permissions || [];
-              roleFound = true;
+            const allRolesRes = await api.get('/api/role', { params: { companyId } });
+            const list = allRolesRes.data?.data || allRolesRes.data?.roles || (Array.isArray(allRolesRes.data) ? allRolesRes.data : []);
+            if (Array.isArray(list) && list.length > 0) {
+              const matched = list.find(r =>
+                String(r._id || r.id || '').toLowerCase() === roleId.toLowerCase()
+              );
+              if (matched) {
+                rawRoleData = matched;
+                resolvedRoleName = matched.roleName || matched.name || matched.title || '';
+                permissions = matched.permissions || [];
+              }
             }
-          } catch (apiErr) {
-            console.warn('Could not fetch role by /api/role/get/:id:', apiErr);
-          }
-        }
-
-        // Try 5c: Direct fetch via /api/role/:id
-        if (!roleFound) {
-          try {
-            const res = await api.get(`/api/role/${roleId}`);
-            const fetched = res.data?.data || res.data?.role || res.data;
-            if (fetched) {
-              rawRoleData = fetched;
-              resolvedRoleName = fetched?.roleName || fetched?.name || fetched?.title || '';
-              permissions = fetched?.permissions || [];
-              roleFound = true;
-            }
-          } catch (apiErr) {
-            console.warn('Could not fetch role by /api/role/:id:', apiErr);
+          } catch (err1) {
+            console.warn('GET /api/role lookup error:', err1);
           }
         }
       } else if (!resolvedRoleName && typeof currentRole === 'string' && currentRole.trim() !== '') {

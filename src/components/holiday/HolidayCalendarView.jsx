@@ -29,7 +29,8 @@ const toStandardDateString = (input) => {
 export const HolidayCalendarView = () => {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [holidays, setHolidays] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [selectedDayInfo, setSelectedDayInfo] = useState(null);
 
   const currentYear = currentDate.getFullYear();
@@ -38,23 +39,30 @@ export const HolidayCalendarView = () => {
   // Fetch holidays purely from backend API (dynamic only, no static data)
   const fetchHolidays = async (isSilent = false) => {
     if (!isSilent) setIsLoading(true);
+    setLoadError("");
     try {
       const holidaysData = [];
+      let successfulResponses = 0;
+      const requestErrors = [];
 
       // 1. Fetch real MongoDB holidays from /current-month (authoritative database collection)
       try {
         const cmRes = await api.get('/api/holiday/current-month', { skipCache: true });
         const cmData = cmRes.data;
+        if (cmData?.success === false) throw new Error(cmData.message || 'Current-month holiday request failed');
         const list = Array.isArray(cmData) ? cmData : cmData?.holidays || cmData?.data || [];
         holidaysData.push(...list);
+        successfulResponses += 1;
       } catch (cmErr) {
         console.warn('current-month fetch failed in calendar view:', cmErr);
+        requestErrors.push(cmErr);
       }
 
       // 2. Also check /all for any custom non-default items
       try {
         const allRes = await api.get('/api/holiday/all', { skipCache: true });
         const allData = allRes.data;
+        if (allData?.success === false) throw new Error(allData.message || 'Holiday list request failed');
         const allList = Array.isArray(allData) ? allData : allData?.holidays || allData?.data || [];
         for (const item of allList) {
           if (item && !item.isDefault && (item._id || item.id)) {
@@ -63,8 +71,14 @@ export const HolidayCalendarView = () => {
             }
           }
         }
+        successfulResponses += 1;
       } catch (allErr) {
         console.warn('all fetch failed in calendar view:', allErr);
+        requestErrors.push(allErr);
+      }
+
+      if (successfulResponses === 0) {
+        throw requestErrors[0] || new Error('Both holiday endpoints failed');
       }
 
       // Filter only real holidays from backend (exclude generated default weekly offs)
@@ -129,9 +143,12 @@ export const HolidayCalendarView = () => {
       }
 
       setHolidays(expanded);
+      if (requestErrors.length) {
+        setLoadError('Some holiday data could not be refreshed. Showing results from the available endpoint.');
+      }
     } catch (err) {
       console.warn('Error fetching holidays from backend:', err);
-      setHolidays([]);
+      setLoadError('Unable to load holidays. Check your connection and retry.');
     } finally {
       if (!isSilent) setIsLoading(false);
     }
@@ -139,12 +156,6 @@ export const HolidayCalendarView = () => {
 
   useEffect(() => {
     fetchHolidays(false);
-
-    // Silent background auto-refresh every 30 seconds for holidays calendar
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchHolidays(true);
-    }, 30000);
 
     const handleFocus = () => fetchHolidays(true);
     const handleVisibility = () => {
@@ -155,7 +166,6 @@ export const HolidayCalendarView = () => {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
@@ -268,6 +278,17 @@ export const HolidayCalendarView = () => {
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-5 sm:space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+        >
+          <span>{loadError}</span>
+          <button type="button" onClick={() => fetchHolidays(false)} className="shrink-0 font-semibold underline underline-offset-2">
+            Retry
+          </button>
+        </div>
+      )}
       {/* Main Single Calendar Card Matching KT-admin Design */}
       <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden transition-colors">
         
@@ -302,6 +323,12 @@ export const HolidayCalendarView = () => {
             </button>
           </div>
         </div>
+
+        {isLoading && holidays.length === 0 && (
+          <div className="px-5 py-3 text-xs text-slate-500" role="status">
+            Loading company holidays…
+          </div>
+        )}
 
         {/* Weekday Header Row (Mon to Sun: M T W T F S S) */}
         <div className="grid grid-cols-7 border-t border-b border-slate-200 bg-white">

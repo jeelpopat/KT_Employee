@@ -2,43 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight, History, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import api from '../api/axios.js';
 import { useApp } from '../context/AppContext.jsx';
-import { decodeToken } from '../utils/auth.js';
+import { getUserCompanyId } from '../utils/auth.js';
 
 const PAGE_SIZE = 20;
 const AUDIT_LOGS_ENDPOINTS = ['/api/audit-log', '/api/audit-logs'];
 const RECORD_KEYS = ['auditLogs', 'logs', 'items', 'records', 'results', 'data'];
 const ENVELOPE_KEYS = ['data', 'result', 'payload'];
-
-const getId = (value) => {
-  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
-  if (value && typeof value === 'object') {
-    return String(value._id || value.id || value.companyId || '').trim();
-  }
-  return '';
-};
-
-const getCompanyId = (user) => {
-  let claims = null;
-  try {
-    const token = localStorage.getItem('auth_token') || localStorage.getItem('token');
-    claims = decodeToken(token);
-  } catch (error) {
-    console.warn('Could not read the authentication token for audit log company scope:', error);
-  }
-  const candidates = [
-    user?.companyId,
-    user?.company?._id,
-    user?.company?.id,
-    user?.employee?.companyId,
-    user?.employee?.company?._id,
-    claims?.companyId,
-    claims?.company?._id,
-    claims?.company?.id,
-    claims?.user?.companyId,
-  ];
-
-  return candidates.map(getId).find(Boolean) || '';
-};
 
 const findAuditRecords = (payload, depth = 0) => {
   if (Array.isArray(payload)) return { records: payload, envelope: {} };
@@ -176,7 +145,7 @@ export default function AuditLogs() {
   const [totalPages, setTotalPages] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
-  const companyId = getCompanyId(user);
+  const companyId = getUserCompanyId(user);
 
   useEffect(() => {
     let active = true;

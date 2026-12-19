@@ -34,6 +34,7 @@ import {
   isUnknownEmployeeOrUser,
   resolveRoleName
 } from "../../utils/roleFilters";
+import { getUserCompanyId } from "../../utils/auth.js";
 import {
   EMPLOYEE_DEPARTMENTS_ROLES,
   ALL_EMPLOYEE_DEPARTMENTS,
@@ -191,7 +192,7 @@ const isSafeDocumentUrl = (url) =>
   /^(https?:\/\/|\/|blob:|data:(application\/pdf|image\/))/i.test(String(url || "").trim());
 
 export default function Employees() {
-  const { userRole } = useApp();
+  const { user, userRole } = useApp();
   const { confirm, confirmationDialog } = useConfirm();
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -349,10 +350,13 @@ export default function Employees() {
         setLoadError("");
       }
 
+      const companyId = getUserCompanyId(user);
       const [usersResponse, employeesResponse, rolesResponse, activityResponse] = await Promise.allSettled([
         api.get("/api/users/all", { timeout: 15000, skipCache: true }),
         api.get("/api/employee/list", { timeout: 15000, skipCache: true }),
-        api.get("/api/role", { timeout: 15000, skipCache: true }),
+        companyId
+          ? api.get("/api/role", { params: { companyId }, timeout: 15000, skipCache: true })
+          : Promise.reject(new Error("Cannot resolve employee roles without a company ID.")),
         api.get("/api/users/login-activity", { timeout: 15000, skipCache: true }),
       ]);
       const readList = async (result, endpoint, fields) => {

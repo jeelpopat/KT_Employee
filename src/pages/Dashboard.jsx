@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import api from "../api/axios";
 import { BASE_URL } from "../api/config";
+import { getUserCompanyId } from "../utils/auth.js";
 import { useConfirm } from "../components/common/ConfirmDialog";
 import { showToast } from "../components/common/Toast";
 import { useApp } from "../context/AppContext.jsx";
@@ -36,7 +37,8 @@ import {
   filterOutFinanceUsers,
   filterOutUnknownUsers,
   isUnknownEmployeeOrUser,
-  isTeamLeadRole
+  isTeamLeadRole,
+  resolveRoleName
 } from "../utils/roleFilters";
 
 export default function Dashboard() {
@@ -88,10 +90,19 @@ export default function Dashboard() {
   const [absentRecords, setAbsentRecords] = useState([]);
   const [presentRecords, setPresentRecords] = useState([]);
   const [dashboardCounts, setDashboardCounts] = useState({
-    employeeCount: 0,
-    projectCount: 0,
-    teamLeadCount: 0,
+    employeeCount: null,
+    projectCount: null,
+    teamLeadCount: null,
   });
+  const [moduleStates, setModuleStates] = useState({
+    employees: "loading",
+    projects: "loading",
+    teamLeads: "loading",
+    leaves: "loading",
+    holidays: "loading",
+    attendance: "loading",
+  });
+  const [moduleErrors, setModuleErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const absentCardRef = useRef(null);
   const [absentPosition, setAbsentPosition] = useState(null);
@@ -140,18 +151,45 @@ export default function Dashboard() {
     );
   };
 
+  const runModule = async (module, request) => {
+    setModuleStates((previous) => ({ ...previous, [module]: "loading" }));
+    setModuleErrors((previous) => {
+      const next = { ...previous };
+      delete next[module];
+      return next;
+    });
+
+    try {
+      await request();
+      setModuleStates((previous) => ({ ...previous, [module]: "success" }));
+      return true;
+    } catch (error) {
+      console.error(`Dashboard ${module} request failed:`, error);
+      setModuleStates((previous) => ({ ...previous, [module]: "error" }));
+      setModuleErrors((previous) => ({
+        ...previous,
+        [module]: error?.response?.data?.message || error?.message || "Request failed",
+      }));
+      return false;
+    }
+  };
+
+  const dashboardRequests = [
+    ["employees", () => fetchUsers()],
+    ["projects", () => fetchProjects()],
+    ["teamLeads", () => fetchTeamLeads()],
+    ["leaves", () => fetchLeaves()],
+    ["holidays", () => fetchHolidays()],
+    ["attendance", () => fetchAbsentAttendance()],
+  ];
+
   useEffect(() => {
     const loadDashboard = async () => {
-      setLoading(true);
-      await Promise.all([
-        fetchUsers(),
-        fetchProjects(),
-        fetchTeamLeads(),
-        fetchLeaves(),
-        fetchHolidays(),
-        fetchAbsentAttendance(),
-      ]);
+      const requests = Promise.all(
+        dashboardRequests.map(([module, request]) => runModule(module, request))
+      );
       setLoading(false);
+      await requests;
     };
 
     loadDashboard();
@@ -159,15 +197,44 @@ export default function Dashboard() {
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
-    await Promise.all([
-      fetchUsers(),
-      fetchProjects(),
-      fetchTeamLeads(),
-      fetchLeaves(),
-      fetchHolidays(),
-      fetchAbsentAttendance(),
-    ]);
-    setIsRefreshing(false);
+    try {
+      await Promise.all(
+        dashboardRequests.map(([module, request]) => runModule(module, request))
+      );
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  const retryDashboardModule = (module) => {
+    const request = dashboardRequests.find(([name]) => name === module)?.[1];
+    if (request) runModule(module, request);
+  };
+
+  const extractDashboardList = (payload, keys) => {
+    if (payload?.success === false) {
+      throw new Error(payload.message || "The server returned an unsuccessful response");
+    }
+
+    const pending = [payload];
+    const visited = new Set();
+    let emptyList = null;
+    while (pending.length) {
+      const current = pending.shift();
+      if (Array.isArray(current)) {
+        if (current.length) return current;
+        emptyList = current;
+        continue;
+      }
+      if (!current || typeof current !== "object" || visited.has(current)) continue;
+      visited.add(current);
+      keys.forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(current, key)) pending.push(current[key]);
+      });
+    }
+
+    if (emptyList) return emptyList;
+    throw new Error("The server response did not contain a list");
   };
 
   const formatShortDate = (val) => {
@@ -178,24 +245,15 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    // Background polling every 12s to automatically reflect new attendances, leaves, and employee registrations
-    const intervalId = setInterval(() => {
-      fetchAbsentAttendance();
-      fetchLeaves();
-      fetchUsers();
-    }, 12000);
-
     const handleFocus = () => {
-      fetchAbsentAttendance();
-      fetchLeaves();
-      fetchUsers();
+      runModule("attendance", fetchAbsentAttendance);
+      runModule("leaves", fetchLeaves);
+      runModule("employees", fetchUsers);
     };
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        fetchAbsentAttendance();
-        fetchLeaves();
-        fetchUsers();
+        handleFocus();
       }
     };
 
@@ -204,7 +262,6 @@ export default function Dashboard() {
     window.addEventListener("attendance_updated", handleFocus);
 
     return () => {
-      clearInterval(intervalId);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("attendance_updated", handleFocus);
@@ -241,312 +298,202 @@ export default function Dashboard() {
   }, [dashboardCounts.employeeCount, dashboardCounts.projectCount, dashboardCounts.teamLeadCount]);
 
   async function fetchUsers() {
-    try {
-      // Fetch employees from employee/list API
-      const employeeResponse = await fetch(`${BASE_URL}/api/employee/list`);
-      const employeeData = await employeeResponse.json();
+    const [employeeResponse, usersResponse] = await Promise.all([
+      api.get("/api/employee/list", { timeout: 15000, ttl: 0 }),
+      api.get("/api/users/all", { timeout: 15000, ttl: 0 }),
+    ]);
 
-      let employees = [];
-      if (Array.isArray(employeeData)) {
-        employees = employeeData;
-      } else if (employeeData.users && Array.isArray(employeeData.users)) {
-        employees = employeeData.users;
-      } else if (employeeData.data && Array.isArray(employeeData.data)) {
-        employees = employeeData.data;
-      } else if (employeeData.employees && Array.isArray(employeeData.employees)) {
-        employees = employeeData.employees;
-      }
+    const employees = extractDashboardList(employeeResponse.data, [
+      "employees",
+      "employeesList",
+      "employeeList",
+      "data",
+    ]);
+    const users = extractDashboardList(usersResponse.data, ["users", "employees", "data"]);
 
-      const filteredEmployees = filterOutUnknownUsers(filterOutFinanceUsers(employees));
-      const employeeCount = filteredEmployees.length;
+    const filteredEmployees = filterOutUnknownUsers(filterOutFinanceUsers(employees));
+    const filteredUsers = filterOutUnknownUsers(filterOutFinanceUsers(users));
 
-      // Fetch users for birthdays
-      const usersResponse = await fetch(`${BASE_URL}/api/users/all`);
-      const usersData = await usersResponse.json();
-      const users = usersData.users || usersData.data || [];
-      const filteredUsers = filterOutUnknownUsers(filterOutFinanceUsers(users));
+    const formattedBirthdays = filteredUsers
+      .map((user) => ({
+        id: user._id || user.id,
+        name: user.name || user.fullName || "N/A",
+        role: user.role || "N/A",
+        dob: user.dob || user.dateOfBirth || user.birthDate || user.birthday || null,
+      }))
+      .filter((user) => user.dob && isBirthdayInCurrentMonth(user.dob))
+      .sort((a, b) => {
+        const aDate = parseBirthdayDate(a.dob);
+        const bDate = parseBirthdayDate(b.dob);
 
-      const formattedBirthdays = filteredUsers
-        .map((user) => ({
-          id: user._id || user.id,
-          name: user.name || user.fullName || "N/A",
-          role: user.role || "N/A",
-          dob: user.dob || user.dateOfBirth || user.birthDate || user.birthday || null,
-        }))
-        .filter((user) => user.dob && isBirthdayInCurrentMonth(user.dob))
-        .sort((a, b) => {
-          const aDate = parseBirthdayDate(a.dob);
-          const bDate = parseBirthdayDate(b.dob);
+        if (!aDate || !bDate) return 0;
+        return aDate.getMonth() - bDate.getMonth() || aDate.getDate() - bDate.getDate();
+      });
 
-          if (!aDate || !bDate) return 0;
-          return aDate.getMonth() - bDate.getMonth() || aDate.getDate() - bDate.getDate();
-        });
-
-      setBirthdays(formattedBirthdays);
-      setDashboardCounts((prev) => ({
-        ...prev,
-        employeeCount,
-      }));
-    } catch (error) {
-      console.error("Error fetching users:", error);
-    }
+    setBirthdays(formattedBirthdays);
+    setDashboardCounts((prev) => ({
+      ...prev,
+      employeeCount: filteredEmployees.length,
+    }));
   }
 
   async function fetchTeamLeads() {
-    try {
-      const token = localStorage.getItem("auth_token") || localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const companyId = getUserCompanyId(user);
+    if (!companyId) {
+      throw new Error("Your company could not be resolved from the signed-in session.");
+    }
 
-      let userList = [];
-      let employeeList = [];
-      try {
-        const res = await fetch(`${BASE_URL}/api/users/all`, { headers });
-        const d = await res.json();
-        const list = d.users || d.data?.users || d.data?.employees || d.data || d.employees || d;
-        userList = Array.isArray(list) ? list : [];
-      } catch (e1) {
-        try {
-          const res = await fetch(`${BASE_URL}/api/user/all`, { headers });
-          const d = await res.json();
-          const list = d.users || d.data?.users || d.data?.employees || d.data || d.employees || d;
-          userList = Array.isArray(list) ? list : [];
-        } catch (e2) {
-          try {
-            const res = await fetch(`${BASE_URL}/api/users/all`);
-            const d = await res.json();
-            const list = d.users || d.data?.users || d.data?.employees || d.data || d.employees || d;
-            userList = Array.isArray(list) ? list : [];
-          } catch (e3) {
-            console.warn("Could not fetch user/all or users/all for team leads:", e3);
-          }
-        }
-      }
+    const [usersResponse, employeesResponse, rolesResponse] = await Promise.all([
+      api.get("/api/users/all", { timeout: 15000, ttl: 0 }),
+      api.get("/api/employee/list", { timeout: 15000, ttl: 0 }),
+      api.get("/api/role", { params: { companyId }, timeout: 15000, ttl: 0 }),
+    ]);
+    const userList = extractDashboardList(usersResponse.data, ["users", "employees", "data"]);
+    const employeeList = extractDashboardList(employeesResponse.data, [
+      "employees",
+      "employeesList",
+      "employeeList",
+      "data",
+    ]);
+    const roleList = extractDashboardList(rolesResponse.data, ["roles", "data"]);
+    const roleNamesById = new Map(
+      roleList.map((role) => [
+        String(role?._id || role?.id || role?.role_id || role?.roleID || "").toLowerCase(),
+        String(role?.roleName || role?.name || role?.title || role?.displayName || "").trim(),
+      ]).filter(([id, name]) => id && name)
+    );
 
-      try {
-        const res = await fetch(`${BASE_URL}/api/employee/list`, { headers });
-        if (res.ok) {
-          const data = await res.json();
-          const list = data.employees || data.data?.employees || data.employeesList ||
-            data.data?.employeesList || data.data || data;
-          employeeList = Array.isArray(list) ? list : [];
-        }
-      } catch (error) {
-        console.warn("Could not fetch employee records for team lead roles:", error);
-      }
+    const normalizeId = (value) => String(value?._id || value?.id || value?.userId || value?.userID || value || '').trim().toLowerCase();
+    const findEmployee = (user) => {
+      const userIds = [user?._id, user?.id, user?.userId, user?.userID, user?.employeeID, user?.employeeId]
+        .map(normalizeId)
+        .filter(Boolean);
+      const userEmail = String(user?.email || '').trim().toLowerCase();
 
-      const normalizeId = (value) => String(value?._id || value?.id || value?.userId || value?.userID || value || '').trim().toLowerCase();
-      const findEmployee = (user) => {
-        const userIds = [user?._id, user?.id, user?.userId, user?.userID, user?.employeeID, user?.employeeId]
-          .map(normalizeId)
-          .filter(Boolean);
-        const userEmail = String(user?.email || '').trim().toLowerCase();
+      return employeeList.find((employee) => {
+        const employeeIds = [
+          employee?._id,
+          employee?.id,
+          employee?.userID,
+          employee?.userId,
+          employee?.employeeID,
+          employee?.employeeId,
+        ].map(normalizeId).filter(Boolean);
+        const employeeEmail = String(employee?.email || employee?.userID?.email || employee?.userId?.email || '')
+          .trim()
+          .toLowerCase();
+        return userIds.some((id) => employeeIds.includes(id)) ||
+          Boolean(userEmail && employeeEmail && userEmail === employeeEmail);
+      });
+    };
 
-        return employeeList.find((employee) => {
-          const employeeIds = [
-            employee?._id,
-            employee?.id,
-            employee?.userID,
-            employee?.userId,
-            employee?.employeeID,
-            employee?.employeeId,
-          ].map(normalizeId).filter(Boolean);
-          const employeeEmail = String(employee?.email || employee?.userID?.email || employee?.userId?.email || '')
-            .trim()
-            .toLowerCase();
-          return userIds.some((id) => employeeIds.includes(id)) ||
-            Boolean(userEmail && employeeEmail && userEmail === employeeEmail);
-        });
-      };
-
-      const teamLeadsFromUsers = (Array.isArray(userList) ? userList : [])
-        .filter((user) => {
-          const employee = findEmployee(user);
-          const member = { ...employee, ...user };
-          const name = member.name || member.fullName ||
-            [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
-          const email = member.email || "";
-          return isTeamLeadRole(user, employee) &&
-            !isFinanceOrExcludedUser(member) &&
-            !isUnknownEmployeeOrUser({ ...member, name }) &&
-            Boolean(email && email !== "N/A" && email.includes("@"));
-        });
-      let teamLeadList = Array.from(new Map(teamLeadsFromUsers.map((teamLead) => {
-        const employee = findEmployee(teamLead);
-        const member = { ...employee, ...teamLead };
-        const id = normalizeId(teamLead._id || teamLead.id || teamLead.email || teamLead.employeeID || teamLead.employeeId);
+    const teamLeadsFromUsers = userList
+      .filter((user) => {
+        const employee = findEmployee(user);
+        const member = { ...employee, ...user };
+        const roleName = resolveRoleName(member, roleNamesById);
         const name = member.name || member.fullName ||
           [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
-        return [id, { ...member, id, name }];
-      }).filter(([id]) => Boolean(id))).values());
-      let finalCount = teamLeadList.length;
+        const email = member.email || "";
+        return isTeamLeadRole({ ...member, role: roleName || member.role }, employee) &&
+          !isFinanceOrExcludedUser(member) &&
+          !isUnknownEmployeeOrUser({ ...member, name }) &&
+          Boolean(email && email !== "N/A" && email.includes("@"));
+      });
+    const teamLeadEntries = teamLeadsFromUsers.map((teamLead) => {
+      const employee = findEmployee(teamLead);
+      const member = { ...employee, ...teamLead };
+      const id = normalizeId(teamLead._id || teamLead.id || teamLead.email || teamLead.employeeID || teamLead.employeeId);
+      const name = member.name || member.fullName ||
+        [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
+      return [id, { ...member, id, name }];
+    }).filter(([id]) => Boolean(id));
+    const teamLeadList = Array.from(new Map(teamLeadEntries).values());
 
-      // If users API had 0 team leads, fallback to teamLead/team
-      if (finalCount === 0) {
-        try {
-          const response = await fetch(`${BASE_URL}/api/teamLead/team`, {
-            headers,
-          });
-          const data = await response.json();
-          const teamLeads = data.teamLeads || data.data || data.teamlead || data.teams || [];
-          const filteredTeamLeads = filterOutFinanceUsers(Array.isArray(teamLeads) ? teamLeads : []);
-          teamLeadList = filteredTeamLeads.map((teamLead, index) => {
-            const member = teamLead.employee || teamLead.user || teamLead;
-            const name = teamLead.name || teamLead.fullName || member.name || member.fullName ||
-              [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
-            return { ...member, ...teamLead, id: normalizeId(teamLead._id || teamLead.id || teamLead.email || index), name };
-          });
-          finalCount = teamLeadList.length;
-        } catch (err) { }
-      }
-
-      setTeamLeadRecords(teamLeadList);
-      setDashboardCounts((prev) => ({
-        ...prev,
-        teamLeadCount: finalCount,
-      }));
-    } catch (error) {
-      console.error(error);
-    }
+    setTeamLeadRecords(teamLeadList);
+    setDashboardCounts((prev) => ({
+      ...prev,
+      teamLeadCount: teamLeadList.length,
+    }));
   }
 
   async function fetchProjects() {
-    try {
-      const token = localStorage.getItem("auth_token") || localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const response = await api.get("/api/projectManage/project/all", { timeout: 15000, ttl: 0 });
+    const projectList = extractDashboardList(response.data, ["projects", "data"]);
+    const activeProjectCount = projectList.filter((project) => {
+      const status = String(project?.status || "").toLowerCase().trim().replace(/[- ]/g, "_");
+      return ["in_progress", "testing", "review", "active"].includes(status);
+    }).length;
 
-      let projectList = [];
-      try {
-        const res = await api.get('/api/projectManage/project/all');
-        projectList = res.data?.data || res.data?.projects || (Array.isArray(res.data) ? res.data : []);
-      } catch (e1) {
-        try {
-          const res = await fetch(`${BASE_URL}/api/projectManage/project/all`, { headers });
-          const d = await res.json();
-          projectList = d?.data || d?.projects || (Array.isArray(d) ? d : []);
-        } catch (e2) {
-          console.warn("Could not fetch projects:", e2);
-        }
-      }
-
-      const count = Array.isArray(projectList) ? projectList.length : 0;
-      setDashboardCounts((prev) => ({
-        ...prev,
-        projectCount: count,
-      }));
-    } catch (error) {
-      console.error("Error fetching projects count:", error);
-    }
+    setDashboardCounts((prev) => ({
+      ...prev,
+      projectCount: activeProjectCount,
+    }));
   }
 
   async function fetchLeaves() {
-    try {
-      const token = localStorage.getItem("auth_token") || localStorage.getItem("token");
-      const response = await fetch(`${BASE_URL}/api/leave/all`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await response.json();
-      let leaveArray = Array.isArray(data) ? data : data.leaves || data.data || [];
+    const response = await api.get("/api/leave/all", { timeout: 15000, ttl: 0 });
+    const leaveArray = extractDashboardList(response.data, ["leaves", "data"]);
 
-      const validLeaves = leaveArray.filter((leave) => {
-        if (!leave || isUnknownEmployeeOrUser(leave)) return false;
-        if (isFinanceOrExcludedUser(leave)) return false;
-        if (leave.employeeId && (isFinanceOrExcludedUser(leave.employeeId) || isUnknownEmployeeOrUser(leave.employeeId))) return false;
-        return true;
-      });
-      setLeaves(validLeaves);
-    } catch (error) {
-      console.error(error);
-    }
+    const validLeaves = leaveArray.filter((leave) => {
+      if (!leave || isUnknownEmployeeOrUser(leave)) return false;
+      if (isFinanceOrExcludedUser(leave)) return false;
+      if (leave.employeeId && (isFinanceOrExcludedUser(leave.employeeId) || isUnknownEmployeeOrUser(leave.employeeId))) return false;
+      return true;
+    });
+    setLeaves(validLeaves);
   }
   async function fetchHolidays() {
-    try {
-      const response = await fetch(
-        `${BASE_URL}/api/holiday/current-month`
-      );
+    const response = await api.get("/api/holiday/current-month", { timeout: 15000, ttl: 0 });
+    const holidays = extractDashboardList(response.data, [
+      "holidays",
+      "holiday",
+      "currentMonthHolidays",
+      "result",
+      "data",
+    ]);
 
-      if (!response.ok) {
-        throw new Error(
-          `Holiday API failed: ${response.status}`
-        );
-      }
+    const formatted = holidays
+      .filter((holiday) => {
+        const targetDate = holiday.holidayDate || holiday.date;
+        return isHolidayUpcomingInCurrentMonth(targetDate);
+      })
+      .map((holiday) => {
+        const targetDate = holiday.holidayDate || holiday.date;
+        return {
+          id: holiday._id || holiday.id,
+          name: holiday.holidayName || holiday.name || "Holiday",
+          date: formatHolidayDate(targetDate),
+          rawDate: targetDate,
+          day: holiday.day || null,
+          image: holiday.imagePhotographer || null,
+          photographer: holiday.imagePhotographer || null,
+          photographerUrl: holiday.imagePhotographerUrl || null,
+          unsplashUrl: holiday.imageUnsplashUrl || null,
+          isDefault: holiday.isDefault || false,
+        };
+      })
+      .sort((a, b) => {
+        const aDate = parseBirthdayDate(a.rawDate || a.date);
+        const bDate = parseBirthdayDate(b.rawDate || b.date);
+        if (!aDate || !bDate) return 0;
+        return aDate.getDate() - bDate.getDate();
+      });
 
-      const data = await response.json();
-
-      let holidays = [];
-
-      if (Array.isArray(data)) {
-        holidays = data;
-      } else if (Array.isArray(data.holidays)) {
-        holidays = data.holidays;
-      } else if (Array.isArray(data.data)) {
-        holidays = data.data;
-      } else if (Array.isArray(data.holiday)) {
-        holidays = data.holiday;
-      } else if (Array.isArray(data.currentMonthHolidays)) {
-        holidays = data.currentMonthHolidays;
-      } else if (Array.isArray(data.result)) {
-        holidays = data.result;
-      }
-
-      const formatted = holidays
-        .filter((holiday) => {
-          const targetDate = holiday.holidayDate || holiday.date;
-          return isHolidayUpcomingInCurrentMonth(targetDate);
-        })
-        .map((holiday) => {
-          const targetDate = holiday.holidayDate || holiday.date;
-          return {
-            id: holiday._id || holiday.id,
-
-            name:
-              holiday.holidayName ||
-              holiday.name ||
-              "Holiday",
-
-            date: formatHolidayDate(targetDate),
-            rawDate: targetDate,
-            day: holiday.day || null,
-
-            // ================= UNSPLASH IMAGE =================
-            image:
-              holiday.imagePhotographer || null,
-
-            // Optional Unsplash attribution
-            photographer:
-              holiday.imagePhotographer || null,
-
-            photographerUrl:
-              holiday.imagePhotographerUrl || null,
-
-            unsplashUrl:
-              holiday.imageUnsplashUrl || null,
-
-            isDefault:
-              holiday.isDefault || false,
-          };
-        })
-        .sort((a, b) => {
-          const aDate = parseBirthdayDate(a.rawDate || a.date);
-          const bDate = parseBirthdayDate(b.rawDate || b.date);
-          if (!aDate || !bDate) return 0;
-          return aDate.getDate() - bDate.getDate();
-        });
-
-      setUpcomingHolidays(formatted);
-    } catch (error) {
-      console.error(
-        "Error fetching holidays:",
-        error
-      );
-
-      setUpcomingHolidays([]);
-    }
+    setUpcomingHolidays(formatted);
   }
 
   const getLocalDateKey = (dateValue) => {
     const parsedDate = new Date(dateValue);
     if (Number.isNaN(parsedDate.getTime())) return null;
-    return `${parsedDate.getFullYear()}-${String(parsedDate.getMonth() + 1).padStart(2, "0")}-${String(parsedDate.getDate()).padStart(2, "0")}`;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(parsedDate);
+    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${values.year}-${values.month}-${values.day}`;
   };
 
   const normalizeAttendanceRecords = (payload) => {
@@ -603,109 +550,49 @@ export default function Dashboard() {
     record?.updatedAt;
 
   async function fetchAbsentAttendance() {
-    try {
-      const token = localStorage.getItem("token");
+    const [absentResult, attendanceResult] = await Promise.allSettled([
+      api.get("/api/attendance/absent/all", { timeout: 15000, ttl: 0 }),
+      api.get("/api/attendance/admin/all", { timeout: 15000, ttl: 0 }),
+    ]);
 
-      // Fetch absent records from the dedicated API
-      const absentResponse = await fetch(
-        `${BASE_URL}/api/attendance/absent/all?_t=${Date.now()}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            Pragma: "no-cache",
-            Expires: "0",
-          },
-          cache: "no-store",
-        }
-      );
+    if (attendanceResult.status === "rejected") throw attendanceResult.reason;
 
-      if (!absentResponse.ok) {
-        throw new Error(`Absent attendance fetch failed: ${absentResponse.status}`);
-      }
+    const attendanceList = extractDashboardList(attendanceResult.value.data, [
+      "attendance",
+      "records",
+      "users",
+      "employees",
+      "data",
+    ]);
+    const todayKey = getLocalDateKey(new Date());
+    const eligibleRecord = (record) =>
+      record &&
+      !isFinanceOrExcludedUser(record) &&
+      !isUnknownEmployeeOrUser(record) &&
+      !(record.user && (isFinanceOrExcludedUser(record.user) || isUnknownEmployeeOrUser(record.user))) &&
+      !(record.employee && (isFinanceOrExcludedUser(record.employee) || isUnknownEmployeeOrUser(record.employee))) &&
+      !(record.userId && (isFinanceOrExcludedUser(record.userId) || isUnknownEmployeeOrUser(record.userId)));
+    const isToday = (record) => getLocalDateKey(getAttendanceDate(record)) === todayKey;
+    const todayPresent = attendanceList.filter((record) =>
+      eligibleRecord(record) && isToday(record) && getAttendanceStatus(record) === "present"
+    );
 
-      const absentData = await absentResponse.json();
-      const absentRecordsList = normalizeAttendanceRecords(absentData);
+    const absentList = absentResult.status === "fulfilled"
+      ? extractDashboardList(absentResult.value.data, ["attendance", "records", "absent", "data"])
+      : attendanceList;
+    const normalizedAbsent = absentList
+      .filter((record) =>
+        eligibleRecord(record) && isToday(record) && getAttendanceStatus(record) === "absent"
+      )
+      .map((record, index) => ({
+        ...record,
+        _id: record._id || record.id || `absent-${index}`,
+        employeeName: record.employeeName || record.name || record.user?.name || record.employee?.name || "N/A",
+        role: record.role || record.user?.role || record.employee?.role || "N/A",
+      }));
 
-      const normalizedAbsent = absentRecordsList
-        .filter((record) => {
-          if (!record || isFinanceOrExcludedUser(record) || isUnknownEmployeeOrUser(record)) return false;
-          if (record.user && (isFinanceOrExcludedUser(record.user) || isUnknownEmployeeOrUser(record.user))) return false;
-          if (record.employee && (isFinanceOrExcludedUser(record.employee) || isUnknownEmployeeOrUser(record.employee))) return false;
-          if (record.userId && (isFinanceOrExcludedUser(record.userId) || isUnknownEmployeeOrUser(record.userId))) return false;
-          return true;
-        })
-        .map((record, index) => ({
-          ...record,
-          _id: record._id || record.id || `absent-${index}`,
-          employeeName: record.employeeName || record.name || record.user?.name || record.employee?.name || "N/A",
-          role: record.role || record.user?.role || record.employee?.role || "N/A",
-        }));
-
-      setAbsentRecords(normalizedAbsent);
-
-      // Fetch present records (with cache-busting)
-      const attendanceResponse = await fetch(`${BASE_URL}/api/attendance/admin/all?_t=${Date.now()}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Cache-Control": "no-cache, no-store, must-revalidate",
-          Pragma: "no-cache",
-          Expires: "0",
-        },
-        cache: "no-store",
-      });
-      const attendanceData = await attendanceResponse.json();
-      const attendanceList = normalizeAttendanceRecords(attendanceData);
-
-      const todayKey = getLocalDateKey(new Date());
-      const todayPresent = attendanceList.filter((record) => {
-        if (!record || isFinanceOrExcludedUser(record) || isUnknownEmployeeOrUser(record)) return false;
-        if (record.user && (isFinanceOrExcludedUser(record.user) || isUnknownEmployeeOrUser(record.user))) return false;
-        if (record.employee && (isFinanceOrExcludedUser(record.employee) || isUnknownEmployeeOrUser(record.employee))) return false;
-        if (record.userId && (isFinanceOrExcludedUser(record.userId) || isUnknownEmployeeOrUser(record.userId))) return false;
-
-        const recordDate = getLocalDateKey(getAttendanceDate(record));
-        return getAttendanceStatus(record) === "present" && (!recordDate || recordDate === todayKey);
-      });
-
-      setPresentRecords(todayPresent);
-    } catch (error) {
-      console.error("Error fetching absent attendance:", error);
-      setAbsentRecords([]);
-
-      try {
-        const token = localStorage.getItem("token");
-        const response = await fetch(`${BASE_URL}/api/attendance/admin/all`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await response.json();
-        let attendanceData = normalizeAttendanceRecords(data);
-
-        const todayKey = getLocalDateKey(new Date());
-        const filteredAttendance = attendanceData.filter((record) => {
-          if (!record || isFinanceOrExcludedUser(record) || isUnknownEmployeeOrUser(record)) return false;
-          if (record.user && (isFinanceOrExcludedUser(record.user) || isUnknownEmployeeOrUser(record.user))) return false;
-          if (record.employee && (isFinanceOrExcludedUser(record.employee) || isUnknownEmployeeOrUser(record.employee))) return false;
-          if (record.userId && (isFinanceOrExcludedUser(record.userId) || isUnknownEmployeeOrUser(record.userId))) return false;
-          return true;
-        });
-
-        const absentOnly = filteredAttendance.filter((record) => {
-          const recordDate = getLocalDateKey(getAttendanceDate(record));
-          return getAttendanceStatus(record) === "absent" && (!recordDate || recordDate === todayKey);
-        });
-
-        const presentOnly = filteredAttendance.filter((record) => {
-          const recordDate = getLocalDateKey(getAttendanceDate(record));
-          return getAttendanceStatus(record) === "present" && (!recordDate || recordDate === todayKey);
-        });
-
-        setAbsentRecords(absentOnly);
-        setPresentRecords(presentOnly);
-      } catch (fallbackError) {
-        console.error("Fallback absent attendance fetch failed:", fallbackError);
-      }
-    }
+    setAbsentRecords(normalizedAbsent);
+    setPresentRecords(todayPresent);
   }
 
   const openAbsentDetails = () => {
@@ -832,6 +719,12 @@ export default function Dashboard() {
     return holidayDate.getTime() >= today.getTime();
   };
 
+  const metricValue = (module, value) => {
+    if (moduleStates[module] === "loading" && value === null) return "…";
+    if (moduleStates[module] === "error" && value === null) return "—";
+    return value ?? "—";
+  };
+
   const getAccentStyles = (accent) => {
     switch (accent) {
       case "amber":
@@ -861,6 +754,28 @@ export default function Dashboard() {
       ) : (
         <>
           {confirmationDialog}
+          {Object.keys(moduleErrors).length > 0 && (
+            <section
+              aria-live="polite"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+            >
+              <p className="font-semibold">Some dashboard information could not be loaded.</p>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {Object.entries(moduleErrors).map(([module, message]) => (
+                  <div key={module} className="flex items-center gap-2">
+                    <span>{module}: {message}</span>
+                    <button
+                      type="button"
+                      onClick={() => retryDashboardModule(module)}
+                      className="font-semibold underline underline-offset-2"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           {/* Executive Portal Header Banner */}
           <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#034665] via-[#045d86] to-[#068DCB] p-5 sm:p-6 text-white shadow-lg">
             <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-white/10 blur-2xl pointer-events-none" />
@@ -921,7 +836,7 @@ export default function Dashboard() {
                     Total Employees
                   </p>
                   <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tracking-tight">
-                    {dashboardCounts.employeeCount}
+                    {metricValue("employees", dashboardCounts.employeeCount)}
                   </h3>
                 </div>
                 <div className="w-11 h-11 rounded-xl bg-[#edf4f8] text-[#034665] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform shadow-xs">
@@ -946,7 +861,7 @@ export default function Dashboard() {
                     Active Projects
                   </p>
                   <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tracking-tight">
-                    {dashboardCounts.projectCount}
+                    {metricValue("projects", dashboardCounts.projectCount)}
                   </h3>
                 </div>
                 <div className="w-11 h-11 rounded-xl bg-cyan-50 text-cyan-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform shadow-xs">
@@ -979,7 +894,7 @@ export default function Dashboard() {
                     Team Leaders
                   </p>
                   <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tracking-tight">
-                    {dashboardCounts.teamLeadCount}
+                    {metricValue("teamLeads", dashboardCounts.teamLeadCount)}
                   </h3>
                 </div>
                 <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform shadow-xs">
@@ -1005,7 +920,11 @@ export default function Dashboard() {
                     Absent Today
                   </p>
                   <h3 className="text-2xl sm:text-3xl font-extrabold text-rose-600 mt-1 tracking-tight">
-                    {absentRecords.length}
+                    {moduleStates.attendance === "loading" && absentRecords.length === 0
+                      ? "…"
+                      : moduleStates.attendance === "error" && absentRecords.length === 0
+                        ? "—"
+                        : absentRecords.length}
                   </h3>
                 </div>
                 <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform shadow-xs">
@@ -1044,13 +963,25 @@ export default function Dashboard() {
                   className="text-white text-xs font-bold px-3 py-1 rounded-lg shadow-xs font-poppins"
                   style={{ background: "linear-gradient(95.91deg, #034665 12.65%, #068DCB 77.27%)" }}
                 >
-                  {presentRecords.length} Active
+                  {moduleStates.attendance === "loading" && presentRecords.length === 0
+                    ? "Loading"
+                    : moduleStates.attendance === "error" && presentRecords.length === 0
+                      ? "Unavailable"
+                      : `${presentRecords.length} Active`}
                 </span>
               </div>
             </div>
 
             <div className="pb-1">
-              {presentRecords.length === 0 ? (
+              {moduleStates.attendance === "loading" && presentRecords.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                  Loading today&apos;s attendance…
+                </div>
+              ) : moduleStates.attendance === "error" ? (
+                <div className="text-center py-8 text-xs text-rose-600 font-poppins bg-rose-50/50 rounded-xl border border-dashed border-rose-200">
+                  Attendance could not be loaded. Use Retry above.
+                </div>
+              ) : presentRecords.length === 0 ? (
                 <div className="text-center py-8 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
                   No present records logged today yet.
                 </div>
@@ -1077,12 +1008,24 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-1 rounded-lg">
-                  {upcomingHolidays.length} Upcoming
+                  {moduleStates.holidays === "loading" && upcomingHolidays.length === 0
+                    ? "Loading…"
+                    : moduleStates.holidays === "error"
+                      ? "Unavailable"
+                      : `${upcomingHolidays.length} Upcoming`}
                 </span>
               </div>
 
               <div>
-                {upcomingHolidays.length === 0 ? (
+                {moduleStates.holidays === "loading" && upcomingHolidays.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                    Loading upcoming holidays…
+                  </div>
+                ) : moduleStates.holidays === "error" ? (
+                  <div className="text-center py-6 text-xs text-rose-600 font-poppins bg-rose-50/50 rounded-xl border border-dashed border-rose-200">
+                    Holidays could not be loaded. Use Retry above.
+                  </div>
+                ) : upcomingHolidays.length === 0 ? (
                   <div className="text-center py-6 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
                     No upcoming holidays scheduled this month.
                   </div>
@@ -1139,12 +1082,24 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/70 px-2.5 py-1 rounded-lg">
-                  {birthdays.length} This Month
+                  {moduleStates.employees === "loading" && birthdays.length === 0
+                    ? "Loading…"
+                    : moduleStates.employees === "error"
+                      ? "Unavailable"
+                      : `${birthdays.length} This Month`}
                 </span>
               </div>
 
               <div>
-                {birthdays.length === 0 ? (
+                {moduleStates.employees === "loading" && birthdays.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                    Loading birthdays…
+                  </div>
+                ) : moduleStates.employees === "error" ? (
+                  <div className="text-center py-6 text-xs text-rose-600 font-poppins bg-rose-50/50 rounded-xl border border-dashed border-rose-200">
+                    Birthday information could not be loaded. Use Retry above.
+                  </div>
+                ) : birthdays.length === 0 ? (
                   <div className="text-center py-6 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
                     No birthdays scheduled this month.
                   </div>
@@ -1210,7 +1165,13 @@ export default function Dashboard() {
                       <h3 id="present-today-title" className="text-base sm:text-lg font-bold text-[#034665]">
                         Present Today
                       </h3>
-                      <p className="text-[11px] text-slate-500">{presentRecords.length} employees present</p>
+                      <p className="text-[11px] text-slate-500">
+                        {moduleStates.attendance === "loading" && presentRecords.length === 0
+                          ? "Loading attendance…"
+                          : moduleStates.attendance === "error" && presentRecords.length === 0
+                            ? "Attendance unavailable"
+                            : `${presentRecords.length} employees present`}
+                      </p>
                     </div>
                   </div>
                   <button
@@ -1223,7 +1184,15 @@ export default function Dashboard() {
                   </button>
                 </div>
                 <div className="p-4 sm:p-5 overflow-y-auto">
-                  {presentRecords.length === 0 ? (
+                  {moduleStates.attendance === "loading" && presentRecords.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                      Loading today&apos;s attendance…
+                    </div>
+                  ) : moduleStates.attendance === "error" && presentRecords.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-rose-600 bg-rose-50/50 rounded-xl border border-dashed border-rose-200">
+                      Attendance could not be loaded.
+                    </div>
+                  ) : presentRecords.length === 0 ? (
                     <div className="text-center py-8 text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
                       No present records logged today yet.
                     </div>
@@ -1265,9 +1234,17 @@ export default function Dashboard() {
                 </div>
                 <div className="p-4 sm:p-5">
                   <p className="mb-3 text-xs text-slate-500">
-                    {dashboardCounts.teamLeadCount} team leaders in your organization
+                    {metricValue("teamLeads", dashboardCounts.teamLeadCount)} team leaders in your organization
                   </p>
-                  {teamLeadRecords.length === 0 ? (
+                  {moduleStates.teamLeads === "loading" && teamLeadRecords.length === 0 ? (
+                    <div className="text-center py-6 text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      Loading team leaders…
+                    </div>
+                  ) : moduleStates.teamLeads === "error" && teamLeadRecords.length === 0 ? (
+                    <div className="text-center py-6 text-xs text-rose-600 bg-rose-50 rounded-xl border border-dashed border-rose-200">
+                      Team leaders could not be loaded.
+                    </div>
+                  ) : teamLeadRecords.length === 0 ? (
                     <div className="text-center py-6 text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
                       No team leader details available.
                     </div>
@@ -1362,7 +1339,22 @@ export default function Dashboard() {
                     )}
                   </div>
 
-                  {(() => {
+                  {moduleStates.attendance === "loading" && absentRecords.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-slate-400 font-poppins bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+                      Loading today&apos;s attendance…
+                    </div>
+                  ) : moduleStates.attendance === "error" && absentRecords.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-rose-600 font-poppins bg-rose-50/50 rounded-xl border border-dashed border-rose-200">
+                      Attendance could not be loaded.{" "}
+                      <button
+                        type="button"
+                        onClick={() => retryDashboardModule("attendance")}
+                        className="font-semibold underline underline-offset-2"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : (() => {
                     const filtered = absentRecords.filter((record) => {
                       if (!absentSearch.trim()) return true;
                       const q = absentSearch.toLowerCase();

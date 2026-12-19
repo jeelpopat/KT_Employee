@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import api from '../../api/axios.js';
+import { getUserCompanyId } from '../../utils/auth.js';
 import { ProjectView } from '../projects/ProjectView.jsx';
 import { calculateLeaveDays, expandHolidayDates } from '../../utils/holidayUtils.js';
 import { getHalfDayType, getTeamLeadLeaveStatus, isHalfDayLeave } from '../../utils/leaveUtils.js';
@@ -919,6 +920,7 @@ export const TeamMembersView = () => {
 
 // 5. EMPLOYEES DIRECTORY (Company-wide directory for Employees & Team Leads)
 export const EmployeesView = () => {
+  const { user } = useApp();
   const [filterRole, setFilterRole] = useState('ALL');
   const [search, setSearch] = useState('');
   const [employees, setEmployees] = useState([]);
@@ -929,10 +931,16 @@ export const EmployeesView = () => {
       setIsLoading(true);
       try {
         // Use the complete users roster as the directory source.
+        const companyId = getUserCompanyId(user);
         const [usersRes, rolesRes] = await Promise.allSettled([
           api.get('/api/users/all'),
-          api.get('/api/role')
+          companyId
+            ? api.get('/api/role', { params: { companyId } })
+            : Promise.reject(new Error('Cannot resolve directory roles without a company ID.'))
         ]);
+        if (rolesRes.status === 'rejected') {
+          console.warn('Could not load directory roles:', rolesRes.reason);
+        }
 
         const rawUsers = usersRes.status === 'fulfilled'
           ? (usersRes.value.data?.users || usersRes.value.data?.data || (Array.isArray(usersRes.value.data) ? usersRes.value.data : []))
@@ -1125,7 +1133,7 @@ export const EmployeesView = () => {
     };
 
     fetchCompanyEmployees();
-  }, []);
+  }, [user]);
 
   const filtered = employees.filter(item => {
     const matchesRole =

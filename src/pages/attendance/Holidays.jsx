@@ -98,19 +98,23 @@ export default function Holidays() {
 
     try {
       let holidaysData = [];
+      let successfulResponses = 0;
+      const requestErrors = [];
 
       // 1. Fetch real MongoDB holidays from /current-month (authoritative database collection)
       try {
         const cmRes = await fetch(`${API_BASE}/current-month?_t=${Date.now()}`, {
           headers: getAuthHeaders()
         });
-        if (cmRes.ok) {
-          const cmData = await cmRes.json();
-          const list = Array.isArray(cmData) ? cmData : cmData.holidays || cmData.data || [];
-          holidaysData.push(...list);
-        }
+        if (!cmRes.ok) throw new Error(`/current-month returned HTTP ${cmRes.status}`);
+        const cmData = await cmRes.json();
+        if (cmData?.success === false) throw new Error(cmData.message || '/current-month request failed');
+        const list = Array.isArray(cmData) ? cmData : cmData.holidays || cmData.data || [];
+        holidaysData.push(...list);
+        successfulResponses += 1;
       } catch (e) {
         console.warn('current-month fetch failed:', e);
+        requestErrors.push(e);
       }
 
       // 2. Also check /all for any custom non-default items
@@ -118,19 +122,25 @@ export default function Holidays() {
         const allRes = await fetch(`${API_BASE}/all?_t=${Date.now()}`, {
           headers: getAuthHeaders()
         });
-        if (allRes.ok) {
-          const allData = await allRes.json();
-          const allList = Array.isArray(allData) ? allData : allData.holidays || allData.data || [];
-          for (const item of allList) {
-            if (item && !item.isDefault && (item._id || item.id)) {
-              if (!holidaysData.some(h => (h._id || h.id) === (item._id || item.id))) {
-                holidaysData.push(item);
-              }
+        if (!allRes.ok) throw new Error(`/all returned HTTP ${allRes.status}`);
+        const allData = await allRes.json();
+        if (allData?.success === false) throw new Error(allData.message || '/all request failed');
+        const allList = Array.isArray(allData) ? allData : allData.holidays || allData.data || [];
+        for (const item of allList) {
+          if (item && !item.isDefault && (item._id || item.id)) {
+            if (!holidaysData.some(h => (h._id || h.id) === (item._id || item.id))) {
+              holidaysData.push(item);
             }
           }
         }
+        successfulResponses += 1;
       } catch (e) {
         console.warn('all fetch failed:', e);
+        requestErrors.push(e);
+      }
+
+      if (successfulResponses === 0) {
+        throw requestErrors[0] || new Error('Both holiday endpoints failed');
       }
 
       // STRICT DYNAMIC FILTER: Keep only real holidays created and stored in the database
@@ -175,10 +185,12 @@ export default function Holidays() {
       }
 
       setHolidays(expandedHolidays);
+      if (requestErrors.length) {
+        setError('Some holiday data could not be refreshed. Showing results from the available endpoint.');
+      }
     } catch (fetchError) {
       console.error('Holiday fetch failed', fetchError);
       setError('Unable to load holidays from server. Please try again.');
-      setHolidays([]);
     } finally {
       setLoading(false);
     }
@@ -904,6 +916,17 @@ export default function Holidays() {
       </section>
 
       <div>
+        {error && (
+          <div
+            role="alert"
+            className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+          >
+            <span>{error}</span>
+            <button type="button" onClick={fetchHolidays} className="shrink-0 font-semibold underline underline-offset-2">
+              Retry
+            </button>
+          </div>
+        )}
         <div className="w-full">
           {loading ? (
             <TableSkeleton rows={6} cols={4} />
@@ -920,7 +943,9 @@ export default function Holidays() {
               {sortedHolidays.length === 0 ? (
                 <div className="text-center py-8 sm:py-12">
                   <div className="text-4xl sm:text-5xl mb-2">🎉</div>
-                  <p className="text-slate-400 text-xs sm:text-sm font-medium">No holidays added yet. Add a new holiday!</p>
+                  <p className="text-slate-400 text-xs sm:text-sm font-medium">
+                    {error ? 'Holiday data is unavailable. Retry the request.' : 'No holidays added yet. Add a new holiday!'}
+                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
