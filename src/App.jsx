@@ -267,8 +267,9 @@ const MainLayout = ({ handleSignOut }) => {
       case 'deduction-master': return <DeductionMasterView />;
       case 'employee-deductions':
       case 'deduction-approvals':
-      case 'team-deductions':
-      case 'my-deductions': return <EmployeeDeductionsView />;
+        return <EmployeeDeductionsView />;
+      case 'team-deductions': return <EmployeeDeductionsView key="team-deductions" initialTab="team-requests" />;
+      case 'my-deductions': return <EmployeeDeductionsView key="my-deductions" initialTab="my-deductions" />;
       case 'deduction-reports': return <DeductionReportsView />;
       case 'appraisal-dashboard': return <AppraisalView initialTab="dashboard" />;
       case 'appraisal-cycles': return <AppraisalView initialTab="cycles" />;

@@ -147,7 +147,7 @@ const getTeamMemberIdentityKeys = (member) => {
   return keys;
 };
 
-export const EmployeeDeductionsView = () => {
+export const EmployeeDeductionsView = ({ initialTab } = {}) => {
   const { user, userRole } = useApp();
   const { confirm, confirmationDialog } = useConfirm();
 
@@ -187,7 +187,7 @@ export const EmployeeDeductionsView = () => {
   // For Employee: 'my-deductions'
   const [activeTab, setActiveTab] = useState(() => {
     if (isEmployee) return 'my-deductions';
-    if (isTL) return 'team-requests';
+    if (isTL) return initialTab === 'my-deductions' ? 'my-deductions' : 'team-requests';
     return 'pending'; // Default to Pending for HR/Admin approval efficiency
   });
 

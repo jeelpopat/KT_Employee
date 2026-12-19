@@ -15,6 +15,29 @@ import {
 } from "lucide-react";
 import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
 import { BASE_URL } from "../../api/config.js";
+import api from "../../api/axios.js";
+
+const extractApiList = (payload, fields) => {
+  const pending = [payload];
+  const visited = new Set();
+  let emptyList = null;
+
+  while (pending.length) {
+    const current = pending.shift();
+    if (Array.isArray(current)) {
+      if (current.length) return current;
+      emptyList = current;
+      continue;
+    }
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    fields.forEach((field) => {
+      if (current[field] !== undefined) pending.push(current[field]);
+    });
+  }
+
+  return emptyList || [];
+};
 
 // Helper to reliably format any date string/object/timestamp to YYYY-MM-DD for HTML date inputs
 export const formatDateForInput = (raw) => {
@@ -469,128 +492,74 @@ export default function Adjustments() {
       setError("");
 
       try {
-        const token = localStorage.getItem("token");
-
-        const headers = token
-          ? {
-            Authorization: `Bearer ${token}`,
-          }
-          : {};
-
         const employeeMap = new Map();
-
-        // 1. Fetch all users from /users/all (Includes HR, Team Lead, Employee, Admin, etc.)
-        try {
-          const usersRes = await fetch(`${API_BASE_URL}/users/all`, { headers });
-          if (usersRes.ok) {
-            const usersData = await usersRes.json();
-            const usersList = usersData.users || usersData.data || [];
-            usersList.forEach((user) => {
-              if (!user || !user._id || isFinanceOrExcludedUser(user) || isUnknownEmployeeOrUser(user)) return;
-              const name =
-                user.name ||
-                `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
-                "Unknown User";
-
-              employeeMap.set(String(user._id), {
-                id: user._id,
-                name: name,
-                employeeId: user.uniqueID || user.employeeID || user.employeeId || "",
-                roleType: user.role || "employee",
-                department: user.department || user.dept || "",
-                designation: user.designation || user.jobTitle || "",
-              });
-            });
-          }
-        } catch (uErr) {
-          console.warn("Error fetching /users/all:", uErr);
+        const [usersResult, employeesResult] = await Promise.allSettled([
+          api.get("/api/users/all", { timeout: 15000, ttl: 0 }),
+          api.get("/api/employee/list", { timeout: 15000, ttl: 0 }),
+        ]);
+        if (
+          usersResult.status === "rejected" &&
+          employeesResult.status === "rejected"
+        ) {
+          throw usersResult.reason;
         }
 
-        // 2. Fetch all employees from /employee/list
-        try {
-          const empRes = await fetch(`${API_BASE_URL}/employee/list`, { headers });
-          if (empRes.ok) {
-            const empData = await empRes.json();
-            const empList = empData.employees || empData.data || [];
-            empList.forEach((emp) => {
-              if (!emp || isFinanceOrExcludedUser(emp) || isUnknownEmployeeOrUser(emp)) return;
-              const userIdKey = emp.userID
-                ? String(emp.userID)
-                : emp._id
-                  ? String(emp._id)
-                  : null;
-              if (!userIdKey) return;
+        const usersList = usersResult.status === "fulfilled"
+          ? extractApiList(usersResult.value.data, ["users", "data", "results"])
+          : [];
+        usersList.forEach((user) => {
+          if (!user || !user._id || isFinanceOrExcludedUser(user) || isUnknownEmployeeOrUser(user)) return;
+          const name =
+            user.name ||
+            `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
+            "Unknown User";
 
-              const existing = employeeMap.get(userIdKey) || {};
-              const empName =
-                `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
-                emp.name;
+          employeeMap.set(String(user._id), {
+            id: user._id,
+            name,
+            employeeId: user.uniqueID || user.employeeID || user.employeeId || "",
+            roleType: user.role || "employee",
+            department: user.department || user.dept || "",
+            designation: user.designation || user.jobTitle || "",
+          });
+        });
 
-              const resolvedRole =
-                emp.role ||
-                (emp.isTeamLead
-                  ? "team lead"
-                  : emp.designation || existing.roleType || "employee");
+        const employeeListFromApi = employeesResult.status === "fulfilled"
+          ? extractApiList(employeesResult.value.data, ["employees", "employeesList", "employeeList", "data"])
+          : [];
+        employeeListFromApi.forEach((emp) => {
+          if (!emp || isFinanceOrExcludedUser(emp) || isUnknownEmployeeOrUser(emp)) return;
+          const userIdKey = emp.userID
+            ? String(emp.userID?._id || emp.userID)
+            : emp._id
+              ? String(emp._id)
+              : null;
+          if (!userIdKey) return;
 
-              employeeMap.set(userIdKey, {
-                id: emp.userID || emp._id,
-                name: empName || existing.name || "Unknown Employee",
-                employeeId:
-                  emp.uniqueID ||
-                  emp.employeeID ||
-                  emp.employeeId ||
-                  existing.employeeId ||
-                  "",
-                roleType: resolvedRole,
-                department: emp.department || emp.dept || existing.department || "",
-                designation: emp.designation || emp.jobTitle || existing.designation || "",
-              });
-            });
-          }
-        } catch (eErr) {
-          console.warn("Error fetching /employee/list:", eErr);
-        }
+          const existing = employeeMap.get(userIdKey) || {};
+          const empName =
+            `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
+            emp.name;
+          const resolvedRole =
+            emp.role ||
+            (emp.isTeamLead
+              ? "team lead"
+              : emp.designation || existing.roleType || "employee");
 
-        // 3. Complementary fetch from /attendance/admin/all
-        try {
-          const attendanceRes = await fetch(
-            `${API_BASE_URL}/attendance/admin/all`,
-            { headers }
-          );
-
-          if (attendanceRes.ok) {
-            const attendanceData = await attendanceRes.json();
-            const attendanceList =
-              attendanceData.data ||
-              attendanceData.attendance ||
-              attendanceData.records ||
-              [];
-
-            attendanceList.forEach((item) => {
-              const emp =
-                item.userId || item.employeeId || item.employee || {};
-
-              if (!emp || !emp._id || isFinanceOrExcludedUser(emp) || isUnknownEmployeeOrUser(emp)) return;
-              const key = String(emp._id);
-
-              if (!employeeMap.has(key)) {
-                employeeMap.set(key, {
-                  id: emp._id,
-                  name:
-                    `${emp.firstName || ""} ${emp.lastName || ""}`.trim() ||
-                    emp.name ||
-                    "Unknown Employee",
-                  employeeId: emp.employeeID || emp.employeeId || "",
-                  roleType: emp.role || "employee",
-                  department: emp.department || emp.dept || "",
-                  designation: emp.designation || emp.jobTitle || "",
-                });
-              }
-            });
-          }
-        } catch (aErr) {
-          console.warn("Error fetching /attendance/admin/all:", aErr);
-        }
+          employeeMap.set(userIdKey, {
+            id: emp.userID?._id || emp.userID || emp._id,
+            name: empName || existing.name || "Unknown Employee",
+            employeeId:
+              emp.uniqueID ||
+              emp.employeeID ||
+              emp.employeeId ||
+              existing.employeeId ||
+              "",
+            roleType: resolvedRole,
+            department: emp.department || emp.dept || existing.department || "",
+            designation: emp.designation || emp.jobTitle || existing.designation || "",
+          });
+        });
 
         const employeeList = Array.from(employeeMap.values())
           .filter((emp) => {
@@ -616,7 +585,7 @@ export default function Adjustments() {
           setError("No employees found.");
         }
 
-        await fetchRecentAdjustments(employeeList);
+        fetchRecentAdjustments(employeeList);
       } catch (err) {
         console.error(err);
         setEmployees([]);
@@ -672,26 +641,13 @@ export default function Adjustments() {
       const localAdjs = JSON.parse(localStorage.getItem("localAdjustments") || "[]");
       let backendData = [];
 
-      const token = localStorage.getItem("token");
-      if (token) {
-        try {
-          const response = await fetch(`${API_BASE_URL}/adjustment/history`, {
-            method: "GET",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-          });
-
-          if (response.ok) {
-            const data = await response.json();
-            if (data.success && Array.isArray(data.data)) {
-              backendData = data.data;
-            }
-          }
-        } catch (apiErr) {
-          // Endpoint may not exist on backend, fall back to local
-        }
+      try {
+        const response = await api.get("/api/adjustment/history", { timeout: 15000, ttl: 0 });
+        const data = response.data;
+        if (data?.success === false) throw new Error(data.message || "Adjustment history request failed.");
+        backendData = extractApiList(data, ["adjustments", "history", "data", "records"]);
+      } catch (apiErr) {
+        console.warn("Could not load adjustment history:", apiErr);
       }
 
       const combined = [...localAdjs, ...backendData];

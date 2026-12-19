@@ -184,15 +184,22 @@ export default function Dashboard() {
   ];
 
   useEffect(() => {
+    let active = true;
     const loadDashboard = async () => {
-      const requests = Promise.all(
-        dashboardRequests.map(([module, request]) => runModule(module, request))
-      );
-      setLoading(false);
-      await requests;
+      setLoading(true);
+      try {
+        await Promise.all(
+          dashboardRequests.map(([module, request]) => runModule(module, request))
+        );
+      } finally {
+        if (active) setLoading(false);
+      }
     };
 
     loadDashboard();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleManualRefresh = async () => {
@@ -298,23 +305,52 @@ export default function Dashboard() {
   }, [dashboardCounts.employeeCount, dashboardCounts.projectCount, dashboardCounts.teamLeadCount]);
 
   async function fetchUsers() {
-    const [employeeResponse, usersResponse] = await Promise.all([
+    const [employeeResult, usersResult] = await Promise.allSettled([
       api.get("/api/employee/list", { timeout: 15000, ttl: 0 }),
       api.get("/api/users/all", { timeout: 15000, ttl: 0 }),
     ]);
 
-    const employees = extractDashboardList(employeeResponse.data, [
-      "employees",
-      "employeesList",
-      "employeeList",
-      "data",
-    ]);
-    const users = extractDashboardList(usersResponse.data, ["users", "employees", "data"]);
+    if (employeeResult.status === "rejected" && usersResult.status === "rejected") {
+      throw employeeResult.reason;
+    }
+
+    const employees = employeeResult.status === "fulfilled"
+      ? extractDashboardList(employeeResult.value.data, [
+        "employees",
+        "employeesList",
+        "employeeList",
+        "data",
+      ])
+      : [];
+    const users = usersResult.status === "fulfilled"
+      ? extractDashboardList(usersResult.value.data, ["users", "employees", "data"])
+      : [];
 
     const filteredEmployees = filterOutUnknownUsers(filterOutFinanceUsers(employees));
     const filteredUsers = filterOutUnknownUsers(filterOutFinanceUsers(users));
+    const identities = new Set();
+    const allEmployees = [...filteredEmployees, ...filteredUsers].filter((person) => {
+      const email = String(person?.email || person?.userID?.email || person?.userId?.email || "")
+        .trim()
+        .toLowerCase();
+      const ids = [
+        person?._id,
+        person?.id,
+        person?.employeeID,
+        person?.employeeId,
+        person?.userID,
+        person?.userId,
+      ].map((value) => String(value?._id || value?.id || value || "").trim().toLowerCase()).filter(Boolean);
+      const personIdentities = [
+        ...(email ? [`email:${email}`] : []),
+        ...ids.map((id) => `id:${id}`),
+      ];
+      if (personIdentities.some((identity) => identities.has(identity))) return false;
+      personIdentities.forEach((identity) => identities.add(identity));
+      return true;
+    });
 
-    const formattedBirthdays = filteredUsers
+    const formattedBirthdays = allEmployees
       .map((user) => ({
         id: user._id || user.id,
         name: user.name || user.fullName || "N/A",
@@ -333,7 +369,7 @@ export default function Dashboard() {
     setBirthdays(formattedBirthdays);
     setDashboardCounts((prev) => ({
       ...prev,
-      employeeCount: filteredEmployees.length,
+      employeeCount: allEmployees.length,
     }));
   }
 
@@ -343,19 +379,28 @@ export default function Dashboard() {
       throw new Error("Your company could not be resolved from the signed-in session.");
     }
 
-    const [usersResponse, employeesResponse, rolesResponse] = await Promise.all([
+    const [usersResult, employeesResult, rolesResult] = await Promise.allSettled([
       api.get("/api/users/all", { timeout: 15000, ttl: 0 }),
       api.get("/api/employee/list", { timeout: 15000, ttl: 0 }),
       api.get("/api/role", { params: { companyId }, timeout: 15000, ttl: 0 }),
     ]);
-    const userList = extractDashboardList(usersResponse.data, ["users", "employees", "data"]);
-    const employeeList = extractDashboardList(employeesResponse.data, [
-      "employees",
-      "employeesList",
-      "employeeList",
-      "data",
-    ]);
-    const roleList = extractDashboardList(rolesResponse.data, ["roles", "data"]);
+    if (usersResult.status === "rejected" && employeesResult.status === "rejected") {
+      throw usersResult.reason;
+    }
+    const userList = usersResult.status === "fulfilled"
+      ? extractDashboardList(usersResult.value.data, ["users", "employees", "data"])
+      : [];
+    const employeeList = employeesResult.status === "fulfilled"
+      ? extractDashboardList(employeesResult.value.data, [
+        "employees",
+        "employeesList",
+        "employeeList",
+        "data",
+      ])
+      : [];
+    const roleList = rolesResult.status === "fulfilled"
+      ? extractDashboardList(rolesResult.value.data, ["roles", "data"])
+      : [];
     const roleNamesById = new Map(
       roleList.map((role) => [
         String(role?._id || role?.id || role?.role_id || role?.roleID || "").toLowerCase(),
@@ -387,23 +432,24 @@ export default function Dashboard() {
       });
     };
 
-    const teamLeadsFromUsers = userList
+    const teamLeadsFromUsers = [...userList, ...employeeList]
       .filter((user) => {
         const employee = findEmployee(user);
         const member = { ...employee, ...user };
         const roleName = resolveRoleName(member, roleNamesById);
         const name = member.name || member.fullName ||
           [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
-        const email = member.email || "";
         return isTeamLeadRole({ ...member, role: roleName || member.role }, employee) &&
           !isFinanceOrExcludedUser(member) &&
-          !isUnknownEmployeeOrUser({ ...member, name }) &&
-          Boolean(email && email !== "N/A" && email.includes("@"));
+          !isUnknownEmployeeOrUser({ ...member, name });
       });
     const teamLeadEntries = teamLeadsFromUsers.map((teamLead) => {
       const employee = findEmployee(teamLead);
       const member = { ...employee, ...teamLead };
-      const id = normalizeId(teamLead._id || teamLead.id || teamLead.email || teamLead.employeeID || teamLead.employeeId);
+      const email = String(member.email || "").trim().toLowerCase();
+      const id = email || normalizeId(
+        teamLead._id || teamLead.id || teamLead.employeeID || teamLead.employeeId
+      );
       const name = member.name || member.fullName ||
         [member.firstName, member.lastName].filter(Boolean).join(" ").trim();
       return [id, { ...member, id, name }];

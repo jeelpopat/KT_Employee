@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { LoadingScreen } from '../common/Loader.jsx';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   List, Kanban, Search, Clock, Paperclip, MessageSquare,
   CheckSquare, TrendingUp, FileCheck, AlertCircle, Loader2,
@@ -16,6 +15,8 @@ export const TaskManagementView = () => {
   const [tasks, setTasks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const fetchInProgressRef = useRef(false);
 
   const [viewMode, setViewMode] = useState('kanban');
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,65 +67,47 @@ export const TaskManagementView = () => {
   };
 
   // Fetch Live Tasks for current employee: GET /api/task/employee/:employeeId
-  const fetchTasks = async (isSilent = false) => {
+  const fetchTasks = useCallback(async (isSilent = false) => {
+    if (fetchInProgressRef.current) return;
+    fetchInProgressRef.current = true;
     if (!isSilent) setIsLoading(true);
+    setLoadError('');
     try {
       const empId = user?.employee?._id || user?._id || user?.id || user?.profile?._id || user?.employeeId;
-      let tasksData = [];
+      if (!empId) throw new Error('Your employee ID could not be resolved. Refresh your session and try again.');
 
-      // 1. Primary: Fetch via GET /api/task/employee/:employeeId
-      if (empId) {
-        try {
-          const empRes = await api.get(`/api/task/employee/${empId}`);
-          const list = empRes.data?.data || empRes.data?.tasks || empRes.data;
-          if (Array.isArray(list) && list.length > 0) {
-            tasksData = list;
-          }
-        } catch (e) {
-          console.warn("Could not fetch from /api/task/employee/:id:", e);
-        }
+      const response = await api.get(`/api/task/employee/${encodeURIComponent(empId)}`, {
+        timeout: 15000,
+        ttl: 0,
+      });
+      if (response.data?.success === false) {
+        throw new Error(response.data.message || 'The task service could not load your tasks.');
       }
 
-      // 2. Fallback: If empty or no empId, fetch from /api/task/all and strictly filter to only my tasks
-      if (tasksData.length === 0) {
-        try {
-          const response = await api.get('/api/task/all');
-          const allTasks = response.data?.data || response.data?.tasks || response.data || [];
-          if (Array.isArray(allTasks)) {
-            tasksData = allTasks.filter(t => isMyTask(t, user));
-          }
-        } catch (err) {
-          console.error("Failed fallback to /api/task/all:", err);
-        }
+      const list = response.data?.data ?? response.data?.tasks ?? response.data;
+      if (!Array.isArray(list)) {
+        throw new Error('The task service returned an unsupported response format.');
       }
 
-      // Strictly ensure ONLY tasks assigned to the current user are set in state
-      const onlyMyTasks = tasksData.filter(t => isMyTask(t, user));
-      setTasks(onlyMyTasks.length > 0 ? onlyMyTasks : (tasksData.length > 0 && empId ? tasksData : []));
+      setTasks(list.filter(task => isMyTask(task, user)));
     } catch (error) {
       console.error("Failed to fetch my tasks:", error);
+      setLoadError(error.response?.data?.message || error.message || 'Could not load your tasks. Please try again.');
     } finally {
+      fetchInProgressRef.current = false;
       if (!isSilent) setIsLoading(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchTasks(false);
 
-    // Silent background auto-refresh every 10 seconds for real-time task updates from TL
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (!isUpdating) {
-        fetchTasks(true);
-      }
-    }, 10000);
-
     const handleFocus = () => {
-      if (!isUpdating) fetchTasks(true);
+      fetchTasks(true);
     };
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && !isUpdating) {
+      if (document.visibilityState === 'visible') {
         fetchTasks(true);
       }
     };
@@ -133,11 +116,10 @@ export const TaskManagementView = () => {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [user, isUpdating]);
+  }, [fetchTasks]);
 
   // Handle Drag-and-Drop or Dropdown Status Updates
   const handleUpdateTaskStatus = async (taskId, newStatus) => {
@@ -480,6 +462,13 @@ export const TaskManagementView = () => {
         </div>
       </div>
 
+      {loadError && tasks.length > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          <span>Refresh failed: {loadError}. Showing the last loaded task data.</span>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-4">
           {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -496,6 +485,21 @@ export const TaskManagementView = () => {
             </div>
           ))}
         </div>
+      ) : loadError ? (
+        <section className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center" role="alert">
+          <AlertCircle size={22} className="mx-auto text-rose-600" />
+          <p className="mt-2 text-sm font-semibold text-rose-800">Your tasks could not be loaded.</p>
+          <p className="mt-1 text-sm text-rose-700">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => fetchTasks(false)}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
+            disabled={isLoading}
+          >
+            <RefreshCw size={14} />
+            Retry
+          </button>
+        </section>
       ) : (
         <>
           {viewMode === 'kanban' ? (
