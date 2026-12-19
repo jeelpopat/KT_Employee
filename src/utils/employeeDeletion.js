@@ -23,6 +23,31 @@ export const getEmployeeDocumentId = (user) => {
   return candidates.map(getObjectId).find(Boolean) || '';
 };
 
+export const resolveEmployeeIdByName = async (api, user) => {
+  const name = String(user?.name || user?.fullName || '').trim();
+  if (!name) return '';
+
+  try {
+    const response = await api.get('/api/employees/resolve-for-deletion', {
+      params: { name },
+    });
+    const employeeId = getObjectId(response?.data?.employeeId);
+    if (!employeeId) {
+      throw new Error('The employee resolver did not return a valid employee ID.');
+    }
+    return employeeId;
+  } catch (error) {
+    const status = error?.response?.status;
+    if (status === 404) {
+      throw new Error('Employee record not found.');
+    }
+    if (status === 409) {
+      throw new Error('Multiple employees have this name. Provide the correct employee ID; deletion is unavailable.');
+    }
+    throw error;
+  }
+};
+
 export const getEmployeeList = (responseData) => {
   const pending = [responseData];
   const visited = new Set();

@@ -3,6 +3,7 @@ import {
   findEmployeeDocumentId,
   getEmployeeList,
   getEmployeeDocumentId,
+  resolveEmployeeIdByName,
 } from '../src/utils/employeeDeletion.js';
 
 const inactiveEmployee = {
@@ -144,6 +145,51 @@ assert.equal(
   ),
   inactiveEmployee._id,
   'legacy employeeId code fields are used to resolve the database record'
+);
+
+const resolvedEmployeeId = '64b000000000000000000020';
+let resolutionRequest;
+assert.equal(
+  await resolveEmployeeIdByName({
+    get: async (...args) => {
+      resolutionRequest = args;
+      return { data: { employeeId: resolvedEmployeeId } };
+    },
+  }, { fullName: 'Legacy Employee' }),
+  resolvedEmployeeId,
+  'an employee record can be resolved by name when list matching fails'
+);
+assert.deepEqual(
+  resolutionRequest,
+  [
+    '/api/employees/resolve-for-deletion',
+    { params: { name: 'Legacy Employee' } },
+  ],
+  'name resolution uses the authenticated API client and requested name'
+);
+
+await assert.rejects(
+  resolveEmployeeIdByName({
+    get: async () => {
+      const error = new Error('Not found');
+      error.response = { status: 404 };
+      throw error;
+    },
+  }, { name: 'Missing Employee' }),
+  /Employee record not found/,
+  'a missing employee record is reported clearly'
+);
+
+await assert.rejects(
+  resolveEmployeeIdByName({
+    get: async () => {
+      const error = new Error('Ambiguous name');
+      error.response = { status: 409 };
+      throw error;
+    },
+  }, { name: 'Duplicate Name' }),
+  /Multiple employees have this name.*correct employee ID/,
+  'duplicate names require an employee ID and cannot be resolved'
 );
 
 console.log('Employee permanent-delete identifier tests passed.');

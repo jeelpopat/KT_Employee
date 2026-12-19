@@ -49,6 +49,7 @@ import {
   getEmployeeList,
   getEmployeeDocumentId,
   OBJECT_ID_PATTERN,
+  resolveEmployeeIdByName,
 } from '../utils/employeeDeletion';
 
 const roleLookupCache = new Map();
@@ -389,7 +390,9 @@ const EmployeeRequests = () => {
 
     const response = await api.get('/api/employee/list?includeInactive=true');
     const employeeList = getEmployeeList(response.data);
-    return findEmployeeDocumentId(user, employeeList);
+    const employeeId = findEmployeeDocumentId(user, employeeList);
+    if (employeeId) return employeeId;
+    return resolveEmployeeIdByName(api, user);
   };
 
   const handleOpenDeleteModal = async (user) => {
