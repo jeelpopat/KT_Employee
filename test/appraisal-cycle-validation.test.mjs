@@ -6,6 +6,7 @@ import {
 import api from '../src/api/axios.js';
 import {
   appraisalApi,
+  getAppraisalActivationDetails,
   getAppraisalFieldErrors,
   getAppraisalErrorMessage,
   normalizeAppraisalCollection,
@@ -123,6 +124,40 @@ api.defaults.adapter = async (config) => {
 };
 await appraisalApi.activateCycle('cycle-123');
 assert.equal(activationRequest.url, '/api/appraisals/cycles/cycle-123/activate');
+
+api.defaults.adapter = async (config) => ({
+  data: {
+    success: false,
+    message: 'Reviewer assignments are missing or invalid.',
+    data: {
+      activationReadiness: {
+        ready: false,
+        issues: [{ employeeName: 'Sample Employee', reason: 'No HR reviewer assigned' }],
+      },
+    },
+  },
+  status: 200,
+  statusText: 'OK',
+  headers: {},
+  config,
+});
+await assert.rejects(appraisalApi.activateCycle('cycle-123'), /Reviewer assignments are missing or invalid/);
+assert.deepEqual(getAppraisalActivationDetails({
+  response: {
+    data: {
+      message: 'Reviewer assignments are missing or invalid.',
+      data: {
+        activationReadiness: {
+          ready: false,
+          issues: [{ employeeName: 'Sample Employee', reason: 'No HR reviewer assigned' }],
+        },
+      },
+    },
+  },
+}), {
+  ready: false,
+  issues: [{ employeeName: 'Sample Employee', reason: 'No HR reviewer assigned' }],
+});
 
 let cycleDetailRequest;
 api.defaults.adapter = async (config) => {

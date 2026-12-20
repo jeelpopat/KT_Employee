@@ -53,7 +53,7 @@ const requestWithFallback = async (primaryCall, fallbackCall) => {
   try {
     return await primaryCall();
   } catch (error) {
-    if (fallbackCall && (error.response?.status === 404 || error.response?.status === 403 || error.code === 'ERR_BAD_REQUEST')) {
+    if (fallbackCall && error.response?.status === 404) {
       return await fallbackCall();
     }
     throw error;
@@ -219,9 +219,6 @@ export const fetchEmployeeDeductions = async (params = {}) => {
   ).then((res) => {
     const list = res.data?.data || res.data?.deductions || res.data || [];
     return Array.isArray(list) ? list : [];
-  }).catch((err) => {
-    console.warn('Backend fetch employee deductions fallback:', err?.message);
-    return [];
   });
 };
 
@@ -246,9 +243,6 @@ export const fetchMyDeductions = async (params = {}) => {
   ).then((res) => {
     const list = res.data?.data || res.data?.deductions || res.data || [];
     return Array.isArray(list) ? list : [];
-  }).catch((err) => {
-    console.warn('Backend fetch my deductions fallback:', err?.message);
-    return [];
   });
 };
 

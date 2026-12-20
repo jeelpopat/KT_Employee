@@ -115,13 +115,45 @@ export const getAppraisalErrorMessage = (error) => {
   return error?.response?.data?.message || error?.message || 'Could not complete the appraisal request.';
 };
 
+export const getAppraisalActivationDetails = (error) => {
+  let value = error?.response?.data;
+  for (let depth = 0; depth < 5 && value && !Array.isArray(value); depth += 1) {
+    const details = [
+      value.activationReadiness,
+      value.readiness,
+      value.validationResult,
+      value.validation,
+      value.reviewerValidation,
+      value.reviewerIssues,
+      value.issues,
+      value.invalidEmployees,
+      value.affectedEmployees,
+      value.errors,
+      value.details,
+      value.validationErrors,
+    ].find((candidate) => candidate !== undefined && candidate !== null);
+    if (details !== undefined) return details;
+    value = value.data ?? value.result ?? value.payload;
+  }
+  return null;
+};
+
 export const appraisalApi = {
   dashboard: async (config = {}) => ok(await api.get('/api/appraisals/dashboard', { ttl: 0, ...config })),
   listCycles: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/cycles', { params, ttl: 0, ...config })),
   getCycle: async (id, config = {}) => ok(await api.get(`/api/appraisals/cycles/${id}`, { ttl: 0, ...config })),
   createCycle: (payload) => api.post('/api/appraisals/cycles', buildAppraisalCyclePayload(payload)),
   updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${id}`, buildAppraisalCyclePayload(payload)),
-  activateCycle: (id) => api.post(`/api/appraisals/cycles/${id}/activate`),
+  activateCycle: async (id) => {
+    const response = await api.post(`/api/appraisals/cycles/${id}/activate`);
+    const result = unwrapAppraisalResponse(response);
+    if (response?.data?.success === false || result?.success === false || result?.activated === false) {
+      const error = new Error(response?.data?.message || result?.message || 'The server did not confirm appraisal cycle activation.');
+      error.response = { ...response, data: response.data };
+      throw error;
+    }
+    return response;
+  },
   closeCycle: (id) => api.post(`/api/appraisals/cycles/${id}/close`),
   archiveCycle: (id) => api.post(`/api/appraisals/cycles/${id}/archive`),
   cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${id}/cancel`, payload),

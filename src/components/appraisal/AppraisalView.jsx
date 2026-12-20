@@ -5,7 +5,7 @@ import {
   ShieldCheck, Users, X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
-import { appraisalApi, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection } from '../../services/appraisalService.js';
+import { appraisalApi, getAppraisalActivationDetails, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection, unwrapAppraisalResponse } from '../../services/appraisalService.js';
 import { getUserCompanyId } from '../../utils/auth.js';
 import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
 import {
@@ -108,6 +108,7 @@ export const AppraisalView = ({ initialTab }) => {
   const [pagination, setPagination] = useState({});
   const [showCycleForm, setShowCycleForm] = useState(false);
   const [cycleFormErrors, setCycleFormErrors] = useState({});
+  const [activationFailure, setActivationFailure] = useState(null);
   const [editingCycle, setEditingCycle] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [cycleForm, setCycleForm] = useState({
@@ -298,12 +299,13 @@ export const AppraisalView = ({ initialTab }) => {
     };
   }, [tab, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const runAction = async (message, action) => {
+  const runAction = async (message, action, options = {}) => {
     try {
       setLoading(true);
       try {
         await action();
       } catch (requestError) {
+        options.onError?.(requestError);
         if (tab === 'cycles') {
           setCycleFormErrors((previous) => ({ ...previous, ...getAppraisalFieldErrors(requestError) }));
         }
@@ -319,7 +321,7 @@ export const AppraisalView = ({ initialTab }) => {
         return false;
       }
 
-      showToast(message, 'success');
+      if (!options.suppressSuccessToast) showToast(message, 'success');
       await load(tab);
       if (tab !== 'dashboard') await refreshDashboard();
       if (selectedRecord && getId(selectedRecord)) {
@@ -371,7 +373,76 @@ export const AppraisalView = ({ initialTab }) => {
     if (!window.confirm(`Activate "${getName(cycle, 'this cycle')}" for eligible employees?`)) {
       return;
     }
-    await runAction('Appraisal cycle activated.', () => appraisalApi.activateCycle(cycleId));
+    setActivationFailure(null);
+    let activationResponse;
+    const activated = await runAction('Appraisal cycle activated.', async () => {
+      activationResponse = await appraisalApi.activateCycle(cycleId);
+    }, {
+      suppressSuccessToast: true,
+      onError: (requestError) => {
+        const details = getAppraisalActivationDetails(requestError);
+        setActivationFailure({
+          cycleId,
+          details,
+          message: getAppraisalErrorMessage(requestError),
+        });
+      },
+    });
+    if (!activated) {
+      try {
+        const refreshedCycle = await appraisalApi.getCycle(cycleId);
+        setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+        const status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
+        setActivationFailure((previous) => previous?.cycleId === cycleId
+          ? { ...previous, status: String(status) }
+          : previous);
+      } catch (refreshError) {
+        setError(`Activation was not confirmed. Could not refresh the cycle status: ${getAppraisalErrorMessage(refreshError)}`);
+      }
+      return;
+    }
+
+    try {
+      const [refreshedCycle, recordResult] = await Promise.all([
+        appraisalApi.getCycle(cycleId),
+        appraisalApi.listRecords({ page: 1, limit: 20 }),
+      ]);
+      setSelectedCycle(refreshedCycle);
+      setRecords(asArray(recordResult));
+
+      const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '').toLowerCase();
+      if (refreshedStatus && !['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
+        const message = `The activation response succeeded, but refreshed cycle details report status "${refreshedCycle.status || refreshedCycle.cycleStatus}".`;
+        setActivationFailure({ cycleId, status: refreshedCycle.status || refreshedCycle.cycleStatus, message });
+        setError(message);
+        return;
+      }
+
+      const activationResult = unwrapAppraisalResponse(activationResponse);
+      const generatedCountCandidates = [
+        activationResult?.generatedRecordCount,
+        activationResult?.generatedRecordsCount,
+        activationResult?.createdRecordCount,
+        activationResult?.recordsCreated,
+        activationResult?.records?.length,
+        activationResponse?.data?.generatedRecordCount,
+        activationResponse?.data?.generatedRecordsCount,
+        activationResponse?.data?.createdRecordCount,
+        activationResponse?.data?.recordsCreated,
+        activationResponse?.data?.records?.length,
+        refreshedCycle.generatedRecordCount,
+      ];
+      const generatedCount = generatedCountCandidates.find((value) =>
+        value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value))
+      );
+      if (generatedCount !== undefined) {
+        showToast(`Appraisal cycle activated. ${Number(generatedCount)} employee appraisal record(s) generated.`, 'success');
+      } else {
+        showToast('Appraisal cycle activated. The backend did not include a generated record count.', 'success');
+      }
+    } catch (refreshError) {
+      setError(`The activation request succeeded, but cycle details or employee appraisal records could not be refreshed: ${getAppraisalErrorMessage(refreshError)}`);
+    }
   };
 
   const updateCycleStatus = async (cycle, action) => {
@@ -617,6 +688,29 @@ export const AppraisalView = ({ initialTab }) => {
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => load(tab)} className="font-semibold underline">Retry</button>
         </div>
+      )}
+
+      {tab === 'cycles' && activationFailure && (
+        <section className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900" role="alert">
+          <h2 className="font-bold">Appraisal cycle activation was not confirmed</h2>
+          <p className="mt-1">{activationFailure.message}</p>
+          <p className="mt-2">
+            {activationFailure.status === 'Draft'
+              ? 'The backend confirms this cycle remains in Draft. No employee appraisal records were generated by this activation attempt.'
+              : activationFailure.status
+                ? `The backend currently reports status "${activationFailure.status}". Review the cycle details before attempting activation again.`
+                : 'The cycle status could not be confirmed as Draft. Refresh the cycle details before attempting activation again.'}
+          </p>
+          {activationFailure.details && (
+            <div className="mt-3 rounded-lg border border-rose-200 bg-white p-3">
+              <p className="mb-2 font-semibold">Backend validation details</p>
+              <ReadableRecordData value={activationFailure.details} />
+            </div>
+          )}
+          <p className="mt-2 text-xs">
+            Review the cycle’s reviewer assignments and readiness in its details. Use Edit only when the backend permits it; reviewer configuration controls are not available in the current frontend API contract.
+          </p>
+        </section>
       )}
 
       {tab === 'dashboard' && (
@@ -1384,16 +1478,20 @@ const ReadableRecordData = ({ value }) => {
     !['version', 'updatedAt', 'createdAt', 'draft'].includes(key) && item != null && item !== ''
   );
   if (!entries.length) return <p className="text-sm text-slate-500">No review details were recorded.</p>;
+  const formatValue = (item) => {
+    if (Array.isArray(item)) return item.map(formatValue).join(', ');
+    if (item && typeof item === 'object') {
+      return Object.entries(item).map(([field, detail]) => `${field}: ${formatValue(detail)}`).join(' · ');
+    }
+    return String(item);
+  };
   return (
     <dl className="grid gap-3 sm:grid-cols-2">
       {entries.map(([key, item]) => (
         <div key={key} className="rounded-lg bg-slate-50 p-3">
           <dt className="text-xs font-medium capitalize text-slate-500">{key.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ')}</dt>
           <dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
-            {typeof item === 'object' ? Array.isArray(item)
-              ? item.map((entry) => getName(entry, String(entry))).join(', ')
-              : Object.entries(item).map(([field, detail]) => `${field}: ${String(detail)}`).join(' · ')
-              : String(item)}
+            {formatValue(item)}
           </dd>
         </div>
       ))}

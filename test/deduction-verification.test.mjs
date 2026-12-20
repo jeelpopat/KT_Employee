@@ -14,6 +14,8 @@
  */
 
 import assert from 'node:assert/strict';
+import api from '../src/api/axios.js';
+import { fetchMyDeductions } from '../src/services/deductionService.js';
 import {
   createEmployeeEmploymentStatusRequest,
   isEmployeeInactive
@@ -426,6 +428,42 @@ test('Recognizes inactive employees from the listed employee fields', () => {
   assert.equal(isEmployeeInactive({ employeeRecord: { isActive: false } }), true);
   assert.equal(isEmployeeInactive({ employeeStatus: 'Active', isActive: true }), false);
 });
+
+const originalAdapter = api.defaults.adapter;
+try {
+  const forbiddenCalls = [];
+  api.defaults.adapter = async (config) => {
+    forbiddenCalls.push(config.url);
+    const error = new Error('Forbidden');
+    error.config = config;
+    error.response = { status: 403, data: { message: 'Forbidden' }, config };
+    throw error;
+  };
+  await assert.rejects(fetchMyDeductions(), /Forbidden/);
+  assert.equal(forbiddenCalls.length, 1, '403 must not trigger a retry against another endpoint');
+
+  const fallbackCalls = [];
+  api.defaults.adapter = async (config) => {
+    fallbackCalls.push(config.url);
+    if (fallbackCalls.length === 1) {
+      const error = new Error('Not found');
+      error.config = config;
+      error.response = { status: 404, data: { message: 'Not found' }, config };
+      throw error;
+    }
+    return {
+      data: { data: [{ _id: 'deduction-1' }] },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+    };
+  };
+  assert.deepEqual(await fetchMyDeductions(), [{ _id: 'deduction-1' }]);
+  assert.equal(fallbackCalls.length, 2, '404 may fall back to the supported legacy endpoint');
+} finally {
+  api.defaults.adapter = originalAdapter;
+}
 
 console.log('\n================================================================');
 console.log(`🎉 ALL TESTS PASSED: ${passedTests}/${totalTests} tests successful.`);

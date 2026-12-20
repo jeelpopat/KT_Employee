@@ -201,6 +201,7 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [dataError, setDataError] = useState('');
 
   // Search and Filter States
   const [searchQuery, setSearchQuery] = useState('');
@@ -355,6 +356,7 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
   const loadDeductions = async (silent = false) => {
     if (!silent) setIsLoading(true);
     else setIsRefreshing(true);
+    setDataError('');
 
     try {
       if (isEmployee || isTL || activeTab === 'my-deductions') {
@@ -362,16 +364,22 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
         setMyDeductions(myData);
       }
 
-      if (isTL) {
+      if (isTL && activeTab === 'team-requests') {
         const data = await fetchTeamDeductions();
         setDeductions(data);
       } else if (!isEmployee) {
-        const data = await fetchEmployeeDeductions();
-        setDeductions(data);
+        if (!isTL) {
+          const data = await fetchEmployeeDeductions();
+          setDeductions(data);
+        } else {
+          setDeductions([]);
+        }
       }
     } catch (err) {
       console.error('Failed to load deductions:', err);
-      showToast(err.response?.data?.message || 'Failed to fetch deduction records', 'error');
+      const message = err.response?.data?.message || 'Failed to fetch deduction records';
+      setDataError(message);
+      showToast(message, 'error');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -1526,7 +1534,7 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
               <FileText size={18} />
             </span> */}
             {isAdminOrHr && 'Employee Deduction Management & Approvals'}
-            {isTL && 'Team Leader Deduction Console'}
+            {isTL && (activeTab === 'my-deductions' ? 'My Deductions' : 'Team Leader Deduction Console')}
             {isEmployee && 'My Deductions'}
           </h1>
           {/* <p className="text-xs text-slate-500 mt-1">
@@ -1552,7 +1560,7 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
           </button>
 
           {/* Add Deduction Button (Admin, HR, Team Leader) */}
-          {!isEmployee && (
+          {!isEmployee && !(isTL && activeTab === 'my-deductions') && (
             <button
               type="button"
               onClick={handleOpenAddModal}
@@ -1564,6 +1572,14 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
           )}
         </div>
       </div>
+
+      {dataError && (
+        <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">
+          <AlertCircle size={17} className="mt-0.5 shrink-0" />
+          <span className="flex-1">{dataError}</span>
+          <button type="button" onClick={() => loadDeductions(true)} className="font-semibold underline">Retry</button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 font-poppins">
@@ -2079,7 +2095,7 @@ export const EmployeeDeductionsView = ({ initialTab } = {}) => {
                         )}
 
                         {/* Edit / Cancel for Pending records (TL or Admin) */}
-                        {!item.isLocked && (isPending || isRejected) && (isAdminOrHr || isTL) && (
+                        {!isOwnTeamLeadDeduction && !item.isLocked && (isPending || isRejected) && (isAdminOrHr || isTL) && (
                           <>
                             <button
                               type="button"
