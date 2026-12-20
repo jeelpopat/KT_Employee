@@ -273,6 +273,18 @@ export const deduplicateAttendanceRecordsByDate = (records) => {
   });
 };
 
+export const getAttendanceTimelineRecords = (payload, depth = 0) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object' || depth > 4) return null;
+
+  for (const key of ['timeline', 'records', 'attendance', 'data', 'result', 'payload']) {
+    const records = getAttendanceTimelineRecords(payload[key], depth + 1);
+    if (records) return records;
+  }
+
+  return null;
+};
+
 /**
  * Safely resolves timeline segment minutes to local minutes from midnight.
  * Backend timeline segments (fromMinutes, toMinutes) are generated in local shift minutes

@@ -32,7 +32,7 @@ import {
   Mail,
   Trash2
 } from 'lucide-react';
-import api from '../api/axios';
+import api, { clearApiCache } from '../api/axios';
 import { BASE_URL } from '../api/config';
 import { showToast } from '../components/common/Toast.jsx';
 import { maskBankAccountNumber } from '../utils/permissions.js';
@@ -50,8 +50,13 @@ import {
   getEmployeeList,
   getEmployeeDocumentId,
   OBJECT_ID_PATTERN,
-  resolveEmployeeIdByName,
 } from '../utils/employeeDeletion';
+import {
+  getEmployeeRequestCounts,
+  getEmployeeRequestStatus,
+  isEmployeeRequestApproved,
+  isEmployeeRequestInactive,
+} from '../utils/employeeRequestCounts.js';
 
 const roleLookupCache = new Map();
 const roleFields = ['role', 'userRole', 'roleName', 'employeeRole', 'roleType', 'roleId', 'roleID', 'role_id'];
@@ -171,15 +176,8 @@ export const isTeamLeadUser = (u) => {
   );
 };
 
-const isUserApproved = (user) =>
-  user?.isApproved === true ||
-  user?.approved === true ||
-  String(user?.status || '').trim().toLowerCase() === 'approved';
-
-const isUserInactive = (user) =>
-  user?.isActive === false ||
-  ['inactive', 'rejected'].includes(String(user?.status || '').trim().toLowerCase()) ||
-  String(user?.employeeStatus || '').trim().toLowerCase() === 'inactive';
+const isUserApproved = isEmployeeRequestApproved;
+const isUserInactive = isEmployeeRequestInactive;
 
 const isReadOnlyRequestRole = (user) => {
   if (isTeamLeadUser(user)) return false;
@@ -391,9 +389,7 @@ const EmployeeRequests = () => {
 
     const response = await api.get('/api/employee/list?includeInactive=true');
     const employeeList = getEmployeeList(response.data);
-    const employeeId = findEmployeeDocumentId(user, employeeList);
-    if (employeeId) return employeeId;
-    return resolveEmployeeIdByName(api, user);
+    return findEmployeeDocumentId(user, employeeList);
   };
 
   const handleOpenDeleteModal = async (user) => {
@@ -506,6 +502,8 @@ const EmployeeRequests = () => {
 
       const deletedUser = deleteModalEmployee.user;
       usersFetchSequenceRef.current += 1;
+      clearApiCache();
+      await fetchUsers(true);
       const deletedUserId = String(getUserIdentifier(deletedUser, 0)).trim().toLowerCase();
       const deletedEmail = String(deletedUser?.email || '').trim().toLowerCase();
       setUsers((currentUsers) => currentUsers.filter((user) => {
@@ -516,6 +514,7 @@ const EmployeeRequests = () => {
           userEmployeeId !== employeeId.toLowerCase() &&
           !(deletedEmail && userEmail === deletedEmail);
       }));
+      window.dispatchEvent(new CustomEvent('kt_employee_requests_updated'));
       closeDeleteModal();
       showToast('Employee permanently deleted successfully.', 'success');
     } catch (error) {
@@ -2265,6 +2264,13 @@ const EmployeeRequests = () => {
         icon: CheckCircle
       };
     }
+    if (getEmployeeRequestStatus(user) === 'rejected') {
+      return {
+        text: 'Rejected',
+        className: 'bg-rose-50 text-rose-700 border-rose-200',
+        icon: XCircle
+      };
+    }
     if (isUserInactive(user)) {
       return {
         text: 'Inactive',
@@ -2283,14 +2289,7 @@ const EmployeeRequests = () => {
 
   // Keep the summary counts independent from search and list filters.
   const stats = {
-    total: eligibleUsers.length,
-    pending: eligibleUsers.filter((user) =>
-      !isUserApproved(user) && !isUserInactive(user)
-    ).length,
-    approved: eligibleUsers.filter(isUserApproved).length,
-    rejected: eligibleUsers.filter((user) =>
-      !isUserApproved(user) && isUserInactive(user)
-    ).length
+    ...getEmployeeRequestCounts(eligibleUsers)
   };
 
   const baseUsers = eligibleUsers.filter((user) => {
@@ -2316,12 +2315,7 @@ const EmployeeRequests = () => {
 
   const filteredUsers = baseUsers
     .filter((user) => {
-      const isApproved = isUserApproved(user);
-      const isRejected = isUserInactive(user);
-      if (filterStatus === 'approved') return isApproved;
-      if (filterStatus === 'pending') return !isApproved && !isRejected;
-      if (filterStatus === 'rejected') return isRejected;
-      return true;
+      return filterStatus === 'all' || getEmployeeRequestStatus(user) === filterStatus;
     })
     .sort((a, b) => {
       const dateA = new Date(a.createdAt || a.requestedAt || a.date || 0);
@@ -2596,7 +2590,7 @@ const EmployeeRequests = () => {
 
 
       {/* Request metrics */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 sm:gap-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5 sm:gap-4">
         {[
           {
             key: 'all',
@@ -2629,14 +2623,24 @@ const EmployeeRequests = () => {
             valueClass: 'text-emerald-700',
           },
           {
-            key: 'rejected',
-            label: 'Inactive / rejected',
-            caption: 'Not active employee accounts',
-            value: stats.rejected,
+            key: 'inactive',
+            label: 'Inactive',
+            caption: 'Inactive employee accounts',
+            value: stats.inactive,
             Icon: XCircle,
             activeClass: 'border-rose-300 bg-rose-50/70 ring-2 ring-rose-100',
             iconClass: 'bg-rose-100 text-rose-700',
             valueClass: 'text-rose-700',
+          },
+          {
+            key: 'rejected',
+            label: 'Rejected',
+            caption: 'Rejected requests',
+            value: stats.rejected,
+            Icon: XCircle,
+            activeClass: 'border-red-300 bg-red-50/70 ring-2 ring-red-100',
+            iconClass: 'bg-red-100 text-red-700',
+            valueClass: 'text-red-700',
           },
         ].map((item) => {
           const isSelected = filterStatus === item.key;
@@ -2699,7 +2703,8 @@ const EmployeeRequests = () => {
               <option value="all">All Status</option>
               <option value="pending">Pending</option>
               <option value="approved">Approved</option>
-              <option value="rejected">Inactive / rejected</option>
+              <option value="inactive">Inactive</option>
+              <option value="rejected">Rejected</option>
             </select>
             <select
               value={dateRange}
@@ -3880,7 +3885,13 @@ const EmployeeRequests = () => {
               </button>
               <button
                 type="submit"
-                disabled={deleteResolutionLoading || permanentDeleteLoading || !OBJECT_ID_PATTERN.test(String(deleteModalEmployee.employeeId || '').trim())}
+                disabled={
+                  deleteResolutionLoading ||
+                  permanentDeleteLoading ||
+                  !OBJECT_ID_PATTERN.test(String(deleteModalEmployee.employeeId || '').trim()) ||
+                  deleteConfirmationPhrase !== DELETE_CONFIRMATION_PHRASE ||
+                  !deleteReason.trim()
+                }
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 text-sm font-bold text-white transition hover:bg-rose-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {permanentDeleteLoading ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import api from '../../api/axios.js';
+import { getTodayAttendance } from '../../services/attendanceService.js';
 import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 import {
   computeNineHourTimeline,
@@ -13,7 +14,8 @@ import {
   formatISOToLocalTime,
   normalizeAttendanceRecord,
   deriveAttendanceStatus,
-  deduplicateAttendanceRecordsByDate
+  deduplicateAttendanceRecordsByDate,
+  getAttendanceTimelineRecords,
 } from '../../utils/timelineUtils.js';
 import {
   DEFAULT_SATURDAY_HOLIDAY_WEEKS,
@@ -21,18 +23,6 @@ import {
   isAttendanceHoliday,
   normalizeSaturdayHolidayWeeks
 } from '../../utils/holidayUtils.js';
-
-const getAttendanceTimelineRecords = (payload, depth = 0) => {
-  if (Array.isArray(payload)) return payload;
-  if (!payload || typeof payload !== 'object' || depth > 3) return null;
-
-  for (const key of ['timeline', 'records', 'attendance', 'data', 'result', 'payload']) {
-    const records = getAttendanceTimelineRecords(payload[key], depth + 1);
-    if (records) return records;
-  }
-
-  return null;
-};
 
 const getAttendanceSummary = (payload, depth = 0) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || depth > 3) return {};
@@ -159,7 +149,7 @@ export const AttendanceView = () => {
       // Fetch timeline records and authoritative today's attendance simultaneously
       const [tlResponse, todayResponse] = await Promise.allSettled([
         api.get(endpoint, { skipCache: true }),
-        api.get('/api/attendance/today', { skipCache: true })
+        activeFilterTab === 'today' ? Promise.resolve(null) : getTodayAttendance()
       ]);
 
       let data = [];
@@ -180,11 +170,18 @@ export const AttendanceView = () => {
       }
 
       let todayDoc = null;
-      if (todayResponse.status === 'fulfilled') {
-        const tData = todayResponse.value.data?.attendance || todayResponse.value.data?.data?.attendance || todayResponse.value.data?.data || todayResponse.value.data;
-        if (tData && (tData.checkInTime || tData.status || tData.approvalStatus || tData.adminStatus || tData._id)) {
-          todayDoc = tData;
-        }
+      const todayPayload = todayResponse.status === 'fulfilled' && todayResponse.value
+        ? todayResponse.value.data
+        : activeFilterTab === 'today' && tlResponse.status === 'fulfilled'
+          ? tlResponse.value.data
+          : null;
+      const todayRecords = getAttendanceTimelineRecords(todayPayload);
+      if (todayRecords) {
+        todayDoc = todayRecords.find((record) =>
+          isTodayDate(record?.date) ||
+          isTodayDate(record?.createdAt) ||
+          (record?.checkInTime && isTodayDate(record.checkInTime))
+        ) || null;
       }
 
       const today = new Date();

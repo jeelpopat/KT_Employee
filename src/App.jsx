@@ -212,7 +212,23 @@ const MainLayout = ({ handleSignOut }) => {
     isFinanceRoute &&
     !hasPermission(rolePermissions, financePermissionModuleForPath(location.pathname), 'view')
   ) {
-    return <Navigate to="/dashboard" replace />;
+    return (
+      <main className="min-h-screen bg-slate-50 p-6">
+        <section className="mx-auto mt-16 max-w-lg rounded-xl border border-amber-200 bg-white p-6 text-center shadow-sm">
+          <h1 className="text-lg font-semibold text-slate-900">Finance access unavailable</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Your account does not have permission to view this Finance module. Contact an authorized administrator if you believe this is incorrect.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard', { replace: true })}
+            className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Return to Dashboard
+          </button>
+        </section>
+      </main>
+    );
   }
 
   const renderActiveTab = () => {

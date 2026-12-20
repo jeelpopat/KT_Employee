@@ -7,7 +7,13 @@ import {
 import { useApp } from '../../context/AppContext.jsx';
 import { TaskDetailDrawer } from './TaskDetailDrawer.jsx';
 import api from '../../api/axios.js';
-import { normalizeTaskStatus, getProgressForStatus, getTaskProgress } from '../../utils/taskUtils.js';
+import {
+  normalizeTaskStatus,
+  getProgressForStatus,
+  getTaskProgress,
+  getEmployeeTaskIdentity,
+  extractTaskList,
+} from '../../utils/taskUtils.js';
 
 export const TaskManagementView = () => {
   const { user, setSelectedTask } = useApp();
@@ -17,6 +23,7 @@ export const TaskManagementView = () => {
   const [isUpdating, setIsUpdating] = useState(false);
   const [loadError, setLoadError] = useState('');
   const fetchInProgressRef = useRef(false);
+  const retryRequestedRef = useRef(false);
 
   const [viewMode, setViewMode] = useState('kanban');
   const [searchQuery, setSearchQuery] = useState('');
@@ -68,15 +75,18 @@ export const TaskManagementView = () => {
 
   // Fetch Live Tasks for current employee: GET /api/task/employee/:employeeId
   const fetchTasks = useCallback(async (isSilent = false) => {
-    if (fetchInProgressRef.current) return;
+    if (fetchInProgressRef.current) {
+      if (!isSilent) retryRequestedRef.current = true;
+      return;
+    }
     fetchInProgressRef.current = true;
     if (!isSilent) setIsLoading(true);
     setLoadError('');
     try {
-      const empId = user?.employee?._id || user?._id || user?.id || user?.profile?._id || user?.employeeId;
-      if (!empId) throw new Error('Your employee ID could not be resolved. Refresh your session and try again.');
+      const employeeId = getEmployeeTaskIdentity(user);
+      if (!employeeId) throw new Error('Your employee record ID could not be resolved. Refresh your session and try again.');
 
-      const response = await api.get(`/api/task/employee/${encodeURIComponent(empId)}`, {
+      const response = await api.get(`/api/task/employee/${encodeURIComponent(employeeId)}`, {
         timeout: 15000,
         ttl: 0,
       });
@@ -84,18 +94,22 @@ export const TaskManagementView = () => {
         throw new Error(response.data.message || 'The task service could not load your tasks.');
       }
 
-      const list = response.data?.data ?? response.data?.tasks ?? response.data;
-      if (!Array.isArray(list)) {
+      const list = extractTaskList(response.data);
+      if (!list) {
         throw new Error('The task service returned an unsupported response format.');
       }
 
-      setTasks(list.filter(task => isMyTask(task, user)));
+      setTasks(list.filter(task => task && typeof task === 'object' && isMyTask(task, user)));
     } catch (error) {
       console.error("Failed to fetch my tasks:", error);
       setLoadError(error.response?.data?.message || error.message || 'Could not load your tasks. Please try again.');
     } finally {
       fetchInProgressRef.current = false;
       if (!isSilent) setIsLoading(false);
+      if (retryRequestedRef.current) {
+        retryRequestedRef.current = false;
+        Promise.resolve().then(() => fetchTasks(false));
+      }
     }
   }, [user]);
 
@@ -171,18 +185,18 @@ export const TaskManagementView = () => {
 
   // Local Filters
   const filteredTasks = tasks.filter(task => {
-    const title = task.taskTitle || task.title || '';
-    const desc = task.taskDescription || task.description || '';
-    const pName = task.projectId?.projectName || task.projectId?.name || '';
+    const title = String(task.taskTitle || task.title || '');
+    const desc = String(task.taskDescription || task.description || '');
+    const pName = String(task.projectId?.projectName || task.projectId?.name || '');
     const q = searchQuery.toLowerCase();
 
     const matchesSearch = title.toLowerCase().includes(q) || desc.toLowerCase().includes(q) || pName.toLowerCase().includes(q);
-    const matchesPriority = selectedPriorityFilter === 'all' || (task.priority || '').toLowerCase() === selectedPriorityFilter.toLowerCase();
+    const matchesPriority = selectedPriorityFilter === 'all' || String(task.priority || '').toLowerCase() === selectedPriorityFilter.toLowerCase();
     
     const taskNormStatus = normalizeStatus(task.status);
     const matchesStatus = selectedStatusFilter === 'all' || 
       taskNormStatus === selectedStatusFilter.toLowerCase() ||
-      (task.status || '').toLowerCase() === selectedStatusFilter.toLowerCase();
+      String(task.status || '').toLowerCase() === selectedStatusFilter.toLowerCase();
 
     const matchesProject = selectedProjectFilter === 'all' || pName === selectedProjectFilter;
 
@@ -499,6 +513,12 @@ export const TaskManagementView = () => {
             <RefreshCw size={14} />
             Retry
           </button>
+        </section>
+      ) : tasks.length === 0 ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-8 text-center" role="status">
+          <CheckSquare size={24} className="mx-auto text-slate-400" />
+          <p className="mt-2 text-sm font-semibold text-slate-800">No tasks assigned</p>
+          <p className="mt-1 text-sm text-slate-500">Tasks assigned to you will appear here.</p>
         </section>
       ) : (
         <>

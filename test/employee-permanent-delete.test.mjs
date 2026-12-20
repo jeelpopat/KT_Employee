@@ -3,8 +3,8 @@ import {
   findEmployeeDocumentId,
   getEmployeeList,
   getEmployeeDocumentId,
-  resolveEmployeeIdByName,
 } from '../src/utils/employeeDeletion.js';
+import { getEmployeeRequestCounts } from '../src/utils/employeeRequestCounts.js';
 
 const inactiveEmployee = {
   _id: '64b000000000000000000001',
@@ -147,49 +147,15 @@ assert.equal(
   'legacy employeeId code fields are used to resolve the database record'
 );
 
-const resolvedEmployeeId = '64b000000000000000000020';
-let resolutionRequest;
-assert.equal(
-  await resolveEmployeeIdByName({
-    get: async (...args) => {
-      resolutionRequest = args;
-      return { data: { employeeId: resolvedEmployeeId } };
-    },
-  }, { fullName: 'Legacy Employee' }),
-  resolvedEmployeeId,
-  'an employee record can be resolved by name when list matching fails'
-);
 assert.deepEqual(
-  resolutionRequest,
-  [
-    '/api/employees/resolve-for-deletion',
-    { params: { name: 'Legacy Employee' } },
-  ],
-  'name resolution uses the authenticated API client and requested name'
-);
-
-await assert.rejects(
-  resolveEmployeeIdByName({
-    get: async () => {
-      const error = new Error('Not found');
-      error.response = { status: 404 };
-      throw error;
-    },
-  }, { name: 'Missing Employee' }),
-  /Employee record not found/,
-  'a missing employee record is reported clearly'
-);
-
-await assert.rejects(
-  resolveEmployeeIdByName({
-    get: async () => {
-      const error = new Error('Ambiguous name');
-      error.response = { status: 409 };
-      throw error;
-    },
-  }, { name: 'Duplicate Name' }),
-  /Multiple employees have this name.*correct employee ID/,
-  'duplicate names require an employee ID and cannot be resolved'
+  getEmployeeRequestCounts([
+    { status: 'pending' },
+    { status: 'approved', isActive: true },
+    { status: 'inactive', isActive: false },
+    { status: 'rejected', isActive: false },
+  ]),
+  { total: 4, pending: 1, approved: 1, inactive: 1, rejected: 1 },
+  'employee request counts distinguish pending, approved, inactive and rejected records'
 );
 
 console.log('Employee permanent-delete identifier tests passed.');

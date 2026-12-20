@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useApp, resolveEmployeeName, fetchLiveUserProfile } from '../../context/AppContext.jsx';
 import api, { BASE_URL } from '../../api/axios.js';
+import { getTodayAttendance } from '../../services/attendanceService.js';
 import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 import { showToast } from '../common/Toast.jsx';
 import {
@@ -18,6 +19,7 @@ import {
   calculateWorkingHours,
   formatHoursAndMinutes,
   normalizeAttendanceRecord,
+  getAttendanceTimelineRecords,
   formatMinutesToTimeStr,
   convertUTCMinutesToLocal,
   parseTimeToMinutes,
@@ -1117,8 +1119,13 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
 
       // 1. Fetch Authoritative Attendance Document - ALWAYS (bypasses cache)
       try {
-        const todayRes = await api.get('/api/attendance/today', { ttl: 0 });
-        const tData = todayRes.data?.attendance || todayRes.data?.data?.attendance || todayRes.data?.data || todayRes.data;
+        const todayRes = await getTodayAttendance();
+        const todayRecords = getAttendanceTimelineRecords(todayRes.data);
+        const tData = todayRecords?.find((record) =>
+          isTodayDate(record?.date) ||
+          isTodayDate(record?.createdAt) ||
+          (record?.checkInTime && isTodayDate(record.checkInTime))
+        );
         if (tData && (tData.checkInTime || tData.status || tData.approvalStatus || tData.adminStatus || tData._id) &&
           isUnscopedOrCurrentUsersAttendance(tData)) {
           // Verify that this attendance document is actually for today (and not an old record from yesterday)
@@ -1872,14 +1879,19 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
         lowerMsg.includes('rejected') ||
         lowerMsg.includes('reject')
       ) {
-        // Query /api/attendance/today immediately with skipCache to get the actual approval/rejection state
+        // Query the employee-scoped attendance timeline for today's approval state.
         let isConfirmedRejected = false;
         let isConfirmedApproved = false;
         let freshAttendance = null;
         let rejectReasonMsg = '';
         try {
-          const freshAtt = await api.get('/api/attendance/today', { skipCache: true });
-          freshAttendance = freshAtt.data?.attendance || freshAtt.data?.data?.attendance || freshAtt.data?.data || freshAtt.data;
+          const freshAtt = await getTodayAttendance();
+          const freshRecords = getAttendanceTimelineRecords(freshAtt.data);
+          freshAttendance = freshRecords?.find((record) =>
+            isTodayDate(record?.date) ||
+            isTodayDate(record?.createdAt) ||
+            (record?.checkInTime && isTodayDate(record.checkInTime))
+          ) || null;
           const fStatus = String(freshAttendance?.status || '').toLowerCase();
           const fApprv = String(freshAttendance?.approvalStatus || '').toLowerCase();
           const fAdmin = String(freshAttendance?.adminStatus || '').toLowerCase();

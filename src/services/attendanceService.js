@@ -124,7 +124,10 @@ const attendanceRequest = (method, url) => {
   });
 };
 
-export const getTodayAttendance = () => api.get('/api/attendance/today');
+export const getTodayAttendance = () => api.get(
+  '/api/employee-panel/attendance/timeline',
+  { params: { filter: 'today' }, skipCache: true }
+);
 export const checkIn = () => api({
   method: 'post',
   url: '/api/attendance/check-in',

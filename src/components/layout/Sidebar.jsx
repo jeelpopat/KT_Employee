@@ -12,6 +12,8 @@ import { financePermissionModuleForPath, hasPermission } from '../../utils/permi
 import api from '../../api/axios.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 import { getTeamLeadLeaveStatus } from '../../utils/leaveUtils.js';
+import { getEmployeeRequestCounts } from '../../utils/employeeRequestCounts.js';
+import { isUnknownEmployeeOrUser } from '../../utils/roleFilters.js';
 import {
   extractAssignedTeamEmployees,
   fetchTeamsList,
@@ -343,9 +345,16 @@ export const Sidebar = ({ onSignOut }) => {
       if (isRefreshing) return;
       isRefreshing = true;
       try {
-        const response = await api.get('/api/leave/sidebar-counts', { ttl: 0 });
+        const [responseResult, employeeUsersResult] = await Promise.allSettled([
+          api.get('/api/leave/sidebar-counts', { ttl: 0 }),
+          userRole === 'admin' || userRole === 'hr'
+            ? api.get('/api/users/all', { ttl: 0 })
+            : Promise.resolve(null),
+        ]);
+        if (responseResult.status !== 'fulfilled') throw responseResult.reason;
+        const response = responseResult.value;
         const counts = response.data?.data;
-        const countKeys = ['checkIn', 'leave', 'employee', 'deduction'];
+        const countKeys = ['checkIn', 'leave', 'deduction'];
         if (!counts || countKeys.some((key) => !Number.isFinite(Number(counts[key])))) {
           throw new TypeError('Sidebar counts response is incomplete.');
         }
@@ -353,15 +362,28 @@ export const Sidebar = ({ onSignOut }) => {
         const leaveCount = userRole === 'team_leader'
           ? await getAssignedTeamPendingLeaveCount(user)
           : Number(counts.leave);
+        const employeeUsersResponse = employeeUsersResult.status === 'fulfilled'
+          ? employeeUsersResult.value?.data
+          : null;
+        const employeeUsers = Array.isArray(employeeUsersResponse)
+          ? employeeUsersResponse
+          : employeeUsersResponse?.users ||
+            employeeUsersResponse?.data?.users ||
+            employeeUsersResponse?.data ||
+            [];
+        const employeePendingCount = Array.isArray(employeeUsers)
+          ? getEmployeeRequestCounts(employeeUsers.filter((record) => !isUnknownEmployeeOrUser(record))).pending
+          : null;
 
         if (isMounted) {
-          setRequestCountState({
+          setRequestCountState((previous) => ({
             role: userRole,
             checkIn: Number(counts.checkIn),
             leave: leaveCount,
-            employee: Number(counts.employee),
+            employee: employeePendingCount ??
+              (previous.role === userRole ? previous.employee : 0),
             deduction: Number(counts.deduction),
-          });
+          }));
         }
       } catch (error) {
         if (isMounted) {
@@ -380,14 +402,16 @@ export const Sidebar = ({ onSignOut }) => {
     };
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('kt_employee_requests_updated', refreshRequestCounts);
 
     return () => {
       isMounted = false;
       window.clearInterval(intervalId);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('kt_employee_requests_updated', refreshRequestCounts);
     };
-  }, [isFinancePanel, userRole]);
+  }, [isFinancePanel, userRole, user]);
 
   const isTabActive = (itemTab, itemPath) => {
     if (itemPath && location.pathname === itemPath) return true;

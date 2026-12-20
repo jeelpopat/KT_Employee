@@ -13,7 +13,7 @@ import {
   Copy, Clock, CreditCard, Building2, Sparkles, BadgeCheck, ShieldCheck, Landmark
 } from 'lucide-react';
 import { useApp, resolveEmployeeName, resolveEmployeeData, fetchLiveUserProfile } from '../../context/AppContext.jsx';
-import api, { BASE_URL } from '../../api/axios.js'; 
+import api from '../../api/axios.js';
 import { getDateOfBirthValidationError, getTodayDateString } from '../../utils/dateOfBirthValidation.js';
 import { normalizeGender } from '../../utils/employeeRoles.js';
 import companyLogo from '../../assets/Logo.png';
@@ -189,19 +189,6 @@ const INDIAN_BANK_PREFIXES = {
   DBSX: 'DBS Bank'
 };
 
-// Deterministically convert any string/id into a 24-char hex string for MongoDB ObjectId
-const toValidObjectId = (id) => {
-  if (typeof id === 'string' && /^[0-9a-fA-F]{24}$/.test(id)) {
-    return id;
-  }
-  let hex = '';
-  const str = String(id || 'employee-user');
-  for (let i = 0; i < str.length; i++) {
-    hex += str.charCodeAt(i).toString(16);
-  }
-  return (hex + '000000000000000000000000').slice(0, 24);
-};
-
 const isPassportSizePhoto = (file) => new Promise((resolve, reject) => {
   const imageUrl = URL.createObjectURL(file);
   const image = new Image();
@@ -232,8 +219,6 @@ const isDocPdf = (doc) => {
   );
 };
 
-const EMPLOYEE_DOCUMENTS_API = `${BASE_URL}/api/employee/documents`;
-
 const getEmployeeDocumentKind = (document) => {
   const label = [
     document?.id,
@@ -251,54 +236,6 @@ const getEmployeeDocumentKind = (document) => {
   if (/\bpan\b|permanent account number/.test(label)) return 'pan';
   if (/\bpassport (size )?(photo|photograph)\b|\bpassport_photo\b/.test(label)) return 'passport_photo';
   return null;
-};
-
-const getEmployeeDocumentRecords = (responseData) => {
-  let payload = responseData?.data ?? responseData;
-  if (payload?.data && typeof payload.data === 'object') {
-    payload = payload.data;
-  }
-  const nestedDocuments = payload?.documents ??
-    payload?.employeeDocuments ??
-    payload?.identityDocuments ??
-    payload?.statutoryDocuments ??
-    payload?.employee?.documents ??
-    payload?.employee?.identityDocuments ??
-    payload?.employee?.statutoryDocuments;
-  const toRecord = ([key, value]) => {
-    if (value && typeof value === 'object') return { key, ...value };
-    if (/(number|no)$/i.test(key)) return { key, docNumber: value };
-    return { key, fileUrl: value };
-  };
-  const records = Array.isArray(payload)
-    ? payload
-    : Array.isArray(nestedDocuments)
-      ? nestedDocuments
-      : nestedDocuments && typeof nestedDocuments === 'object'
-        ? Object.entries(nestedDocuments).map(toRecord)
-        : payload && typeof payload === 'object'
-          ? Object.entries(payload).map(toRecord)
-          : [];
-
-  return records.map((record) => {
-    const file = record?.file && typeof record.file === 'object' ? record.file : {};
-    const document = record?.document && typeof record.document === 'object' ? record.document : {};
-    const fileUrl = record?.fileUrl || record?.fileURL || record?.documentUrl || record?.imageUrl ||
-      record?.downloadUrl || record?.secureUrl || record?.path || (typeof record?.file === 'string' ? record.file : '') ||
-      file.fileUrl || file.url || file.secure_url || file.path || document.fileUrl || document.url || '';
-
-    return {
-      kind: getEmployeeDocumentKind({ ...record, ...document }),
-      remoteId: record?._id || record?.id || document?._id || document?.id || '',
-      fileUrl,
-      fileName: record?.fileName || record?.name || file.fileName || document?.fileName || '',
-      fileType: record?.fileType || record?.mimeType || file.fileType || file.mimeType || document?.fileType || '',
-      docNumber: record?.docNumber || record?.documentNumber || record?.number || '',
-      uploadedAt: record?.updatedAt || record?.createdAt || record?.uploadedAt || '',
-      updatedAt: record?.updatedAt || document?.updatedAt || '',
-      createdAt: record?.createdAt || document?.createdAt || ''
-    };
-  }).filter((record) => record.kind && (record.fileUrl || record.docNumber));
 };
 
 const getApiDocumentList = (responseData) => {
@@ -371,36 +308,6 @@ const getLatestEmployeeDocumentsByKind = (employeeDocuments) => employeeDocument
   }
   return latestByKind;
 }, new Map());
-
-const mergeEmployeeDocuments = (currentDocuments, responseData) => {
-  const remoteDocuments = [...getLatestEmployeeDocumentsByKind(getEmployeeDocumentRecords(responseData)).values()];
-  if (remoteDocuments.length === 0) return currentDocuments;
-
-  return currentDocuments.map((document) => {
-    const remoteDocument = remoteDocuments.find((item) => item.kind === document.id);
-    if (!remoteDocument) return document;
-    if (
-      getDocumentTimestamp(remoteDocument) &&
-      getDocumentTimestamp(document) > getDocumentTimestamp(remoteDocument)
-    ) {
-      return document;
-    }
-
-    return {
-      ...document,
-      fileUrl: remoteDocument.fileUrl || document.fileUrl,
-      fileName: remoteDocument.fileName || document.fileName,
-      fileType: remoteDocument.fileType || document.fileType,
-      docNumber: remoteDocument.docNumber || document.docNumber,
-      status: remoteDocument.fileUrl ? 'uploaded' : document.status,
-      remoteId: remoteDocument.remoteId || document.remoteId,
-      uploadedAt: remoteDocument.uploadedAt
-        ? new Date(remoteDocument.uploadedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-        : document.uploadedAt,
-      remoteUpdatedAt: remoteDocument.uploadedAt || document.remoteUpdatedAt
-    };
-  });
-};
 
 const mergeDocumentIntoCore = (documents, source) => {
   const kind = getEmployeeDocumentKind(source);
@@ -618,20 +525,27 @@ export const ProfileView = () => {
     const candidates = [
       empDoc?._id,
       profileData?.employee?._id,
-      profileData?._id,
-      contextUser?._id,
-      contextUser?.id,
-      contextUser?.employeeId,
-      currentUserId
+      profileData?.employeeRecord?._id,
+      profileData?.employeeId?._id,
+      profileData?.employeeID?._id,
+      profileData?.employeeRecordId,
+      profileData?.employeeDocumentId,
+      profileData?.employeeDocId,
+      contextUser?.employee?._id,
+      contextUser?.employeeRecord?._id,
+      contextUser?.employeeId?._id,
+      contextUser?.employeeID?._id,
+      contextUser?.employeeRecordId,
+      contextUser?.employeeDocumentId,
+      contextUser?.employeeDocId
     ];
     for (const c of candidates) {
       if (typeof c === 'string' && /^[0-9a-fA-F]{24}$/.test(c)) {
         return c;
       }
     }
-    return toValidObjectId(currentUserId);
+    return '';
   };
-  const employeeDocumentId = resolveEmployeeId();
 
   // Fetch Real-time Live Profile Data (GET /api/users/profile & /api/employee-panel/profile)
   const fetchProfile = useCallback(async (manual = false) => {
@@ -967,19 +881,6 @@ export const ProfileView = () => {
         console.warn("Could not query backend documents endpoint:", err);
       }
 
-      try {
-        const employeeDocumentsRes = await api.get(
-          `${EMPLOYEE_DOCUMENTS_API}/${encodeURIComponent(employeeDocumentId)}`,
-          { skipCache: true }
-        );
-        getEmployeeDocumentRecords(employeeDocumentsRes.data).forEach(document => {
-          if (document.remoteId) serverRemoteIds.add(String(document.remoteId));
-        });
-        initialDocs = mergeEmployeeDocuments(initialDocs, employeeDocumentsRes.data);
-      } catch (err) {
-        console.warn('Could not fetch employee documents:', err);
-      }
-
       if (legacyDocumentsFetched) {
         initialDocs = reconcileRemoteDocuments(initialDocs, serverRemoteIds);
       }
@@ -1011,7 +912,7 @@ export const ProfileView = () => {
       window.addEventListener('focus', initializeDocuments);
       return () => window.removeEventListener('focus', initializeDocuments);
     }
-  }, [isLoadingData, currentUserId, localStorageDocKey, employeeDocumentId, serverAadharNumber, serverPanNumber]);
+  }, [isLoadingData, currentUserId, localStorageDocKey, serverAadharNumber, serverPanNumber]);
 
   // Sync employee documents and legacy uploads from their respective endpoints
   const syncDocumentsFromBackend = async () => {
@@ -1022,21 +923,6 @@ export const ProfileView = () => {
       let legacyDocumentsFetched = false;
       const serverRemoteIds = new Set();
       const syncErrors = [];
-
-      try {
-        const employeeDocumentsRes = await api.get(
-          `${EMPLOYEE_DOCUMENTS_API}/${encodeURIComponent(employeeDocumentId)}`,
-          { skipCache: true }
-        );
-        getEmployeeDocumentRecords(employeeDocumentsRes.data).forEach(document => {
-          if (document.remoteId) serverRemoteIds.add(String(document.remoteId));
-        });
-        updated = mergeEmployeeDocuments(updated, employeeDocumentsRes.data);
-        syncedFromServer = true;
-      } catch (error) {
-        syncErrors.push(error);
-        console.warn('Could not fetch employee documents:', error);
-      }
 
       try {
         const backendRes = await api.get('/api/document', { skipCache: true });

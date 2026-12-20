@@ -307,13 +307,19 @@ export default function Employees() {
       }
     };
 
+    const handleEmployeeRequestsUpdated = () => {
+      fetchEmployees(true);
+    };
+
     window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("kt_employee_requests_updated", handleEmployeeRequestsUpdated);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("kt_employee_requests_updated", handleEmployeeRequestsUpdated);
     };
   }, []);
 

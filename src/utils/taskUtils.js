@@ -15,6 +15,48 @@ export const normalizeTaskStatus = (status = '') => {
   return s;
 };
 
+export const getEmployeeTaskIdentity = (user) => {
+  const candidates = [
+    user?.employee?._id,
+    user?.employee?.id,
+    user?.employeeId?._id,
+    user?.employeeId?.id,
+    user?.employeeID?._id,
+    user?.employeeID?.id,
+    user?.employeeRecord?._id,
+    user?.employeeRecord?.id,
+    user?.employeeRecordId,
+    user?.employeeDocumentId,
+    user?.employeeDocId,
+    user?.profile?.employee?._id,
+    user?.profile?.employee?.id,
+    user?.user?.employee?._id,
+    user?.user?.employee?.id,
+  ];
+
+  return candidates
+    .map((value) => String(value || '').trim())
+    .find((value) => /^[0-9a-f]{24}$/i.test(value)) || '';
+};
+
+export const extractTaskList = (responseData) => {
+  const pending = [responseData];
+  const visited = new Set();
+  const listFields = ['tasks', 'assignedTasks', 'taskList', 'data', 'results', 'items'];
+
+  while (pending.length > 0) {
+    const current = pending.shift();
+    if (Array.isArray(current)) return current;
+    if (!current || typeof current !== 'object' || visited.has(current)) continue;
+    visited.add(current);
+    listFields.forEach((field) => {
+      if (current[field] !== undefined) pending.push(current[field]);
+    });
+  }
+
+  return null;
+};
+
 export const getProgressForStatus = (status) => {
   const normalized = normalizeTaskStatus(status);
 
