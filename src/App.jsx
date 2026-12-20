@@ -8,6 +8,7 @@ import { LoginView } from './components/auth/LoginView.jsx';
 import { PublicInfoView } from './components/auth/PublicInfoView.jsx';
 import { ForgotPasswordView } from './components/auth/ForgotPasswordView.jsx';
 import { pathToTab } from './utils/navigation.js';
+import { financePermissionModuleForPath, hasPermission } from './utils/permissions.js';
 import { RefreshFeedback, ToastContainer, showToast } from './components/common/Toast.jsx';
 import { LoadingScreen, PageSkeleton, TopProgressBar } from './components/common/Loader.jsx';
 import { stopScreenCapture } from './services/monitoringService.js';
@@ -78,6 +79,8 @@ const MainLayout = ({ handleSignOut }) => {
     user,
     currentTab,
     userRole,
+    rolePermissions,
+    isRoleLoading,
     setCurrentTab,
     isRoleAllowed: roleCheck,
     isScreenSharingActive,
@@ -202,7 +205,13 @@ const MainLayout = ({ handleSignOut }) => {
       </div>
     );
   }
-  if (isFinanceRoute && userRole !== 'admin') {
+  if (isFinanceRoute && isRoleLoading) {
+    return <LoadingScreen />;
+  }
+  if (
+    isFinanceRoute &&
+    !hasPermission(rolePermissions, financePermissionModuleForPath(location.pathname), 'view')
+  ) {
     return <Navigate to="/dashboard" replace />;
   }
 

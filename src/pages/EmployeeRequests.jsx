@@ -35,6 +35,7 @@ import {
 import api from '../api/axios';
 import { BASE_URL } from '../api/config';
 import { showToast } from '../components/common/Toast.jsx';
+import { maskBankAccountNumber } from '../utils/permissions.js';
 import { normalizeRole } from '../utils/auth';
 import {
   isFinanceOrExcludedUser,
@@ -2495,7 +2496,7 @@ const EmployeeRequests = () => {
             <div className="grid gap-4 md:grid-cols-2">
               {infoCard('Bank Account Details', Landmark, 'bg-blue-100 text-blue-700', [
                 { label: 'Bank Name', value: bankDetails?.bankName },
-                { label: 'Account Number', value: bankDetails?.accountNumber },
+                { label: 'Account Number', value: maskBankAccountNumber(bankDetails?.accountNumber) },
                 { label: 'IFSC Code', value: bankDetails?.ifscCode },
                 { label: 'Account Holder', value: bankDetails?.accountHolderName || selectedUser?.name || selectedUser?.fullName },
                 { label: 'Branch', value: bankDetails?.bankBranch },

@@ -89,7 +89,16 @@ export const isRoleAllowed = (role) => {
     r === 'team leader' ||
     r === 'tl' ||
     r === 'hr' ||
-    r === 'hr manager'
+    r === 'hr manager' ||
+    r === 'finance' ||
+    r === 'finance manager' ||
+    r === 'finance officer' ||
+    r === 'it' ||
+    r === 'it administrator' ||
+    r === 'system administrator' ||
+    r === 'ceo' ||
+    r === 'management' ||
+    r === 'authorized management'
   );
 };
 
@@ -182,6 +191,15 @@ export const deriveUserRole = (u) => {
     designationStr.includes('trainee')
   ) {
     return 'employee';
+  }
+  if (['finance', 'finance manager', 'finance officer'].includes(roleStr)) {
+    return 'finance';
+  }
+  if (['it', 'it administrator', 'system administrator', 'system admin'].includes(roleStr)) {
+    return 'it';
+  }
+  if (['ceo', 'management', 'authorized management'].includes(roleStr)) {
+    return 'management';
   }
   // 4. Check for Admin (strictly verified by Admin email OR explicit Admin role string - NEVER loose isAdmin flag)
   if (
@@ -392,12 +410,17 @@ export const AppProvider = ({ children }) => {
           initialRole === 'ca' ? 'Chartered Accountant (CA)' :
             initialRole === 'hr' ? 'HR Manager' :
               initialRole === 'team_leader' ? 'Team Leader' :
-                initialRole === 'employee' ? 'Employee' : ''
+                initialRole === 'finance' ? 'Finance' :
+                  initialRole === 'it' ? 'IT' :
+                    initialRole === 'management' ? 'Management' :
+                      initialRole === 'employee' ? 'Employee' : ''
     };
   });
 
   const [rolePermissions, setRolePermissions] = useState([]);
-  const [isRoleLoading, setIsRoleLoading] = useState(false);
+  const [isRoleLoading, setIsRoleLoading] = useState(() => Boolean(
+    user && (localStorage.getItem('auth_token') || localStorage.getItem('token'))
+  ));
   const [currentTab, setCurrentTabState] = useState(() => {
     const role = localStorage.getItem('active_role') || localStorage.getItem('user_role');
     if (role === 'hr' || role === 'admin') return 'admin-dashboard';
@@ -1341,6 +1364,7 @@ export const AppProvider = ({ children }) => {
 
   const resolveRole = async (userData) => {
     setIsRoleLoading(true);
+    setRolePermissions([]);
     try {
       let candidate = userData;
       const token = localStorage.getItem('auth_token');
@@ -1444,7 +1468,14 @@ export const AppProvider = ({ children }) => {
       );
 
       let resolvedRoleName = directRoleName;
-      let permissions = [];
+      const providedPermissions = [
+        candidate?.permissions,
+        candidate?.rolePermissions,
+        emp?.permissions,
+        prof?.permissions,
+        usr?.permissions,
+      ].find(Array.isArray);
+      let permissions = providedPermissions || [];
       let rawRoleData = null;
 
       // 4. Check if role is an object with an ID or roleName
@@ -1576,6 +1607,18 @@ export const AppProvider = ({ children }) => {
         determinedRole = 'employee';
         if (!resolvedRoleName) resolvedRoleName = 'Employee';
       }
+      else if (['finance', 'finance manager', 'finance officer'].includes(normalizedRoleName)) {
+        determinedRole = 'finance';
+        if (!resolvedRoleName) resolvedRoleName = 'Finance';
+      }
+      else if (['it', 'it administrator', 'system administrator', 'system admin'].includes(normalizedRoleName)) {
+        determinedRole = 'it';
+        if (!resolvedRoleName) resolvedRoleName = 'IT';
+      }
+      else if (['ceo', 'management', 'authorized management'].includes(normalizedRoleName)) {
+        determinedRole = 'management';
+        if (!resolvedRoleName) resolvedRoleName = 'Management';
+      }
       // 4. Admin Detection (strictly verified by email or explicit admin role string - NEVER loose isAdmin flag)
       else if (
         candidateEmail === 'harsh@kevalontechnology.in' ||
@@ -1672,6 +1715,8 @@ export const AppProvider = ({ children }) => {
             'view_salary',
             'view_holidays'
           ];
+        } else if (['finance', 'it', 'management'].includes(determinedRole)) {
+          permissions = [];
         } else {
           permissions = [
             'view_dashboard',
@@ -1697,7 +1742,10 @@ export const AppProvider = ({ children }) => {
           determinedRole === 'team_leader' ? 'Team Leader' :
             determinedRole === 'hr' ? 'HR Manager' :
               determinedRole === 'account' ? 'Accountant' :
-                determinedRole === 'ca' ? 'Chartered Accountant (CA)' : 'Employee'
+                determinedRole === 'ca' ? 'Chartered Accountant (CA)' :
+                  determinedRole === 'finance' ? 'Finance' :
+                    determinedRole === 'it' ? 'IT' :
+                      determinedRole === 'management' ? 'Management' : 'Employee'
         )
       });
       setRolePermissions(permissions);
@@ -1732,13 +1780,17 @@ export const AppProvider = ({ children }) => {
     localStorage.setItem('active_role', newRole);
     localStorage.setItem('user_role', newRole);
     setUserRole(newRole);
+    if (newRole !== userRole) setRolePermissions([]);
     const roleLabels = {
       admin: 'Administrator',
       account: 'Accountant',
       ca: 'Chartered Accountant (CA)',
       hr: 'HR Manager',
       team_leader: 'Team Leader',
-      employee: 'Employee'
+      employee: 'Employee',
+      finance: 'Finance',
+      it: 'IT',
+      management: 'Management'
     };
     setRoleDetails({ roleName: roleLabels[newRole] || 'Employee' });
     if (newRole === 'hr' || newRole === 'admin') {
@@ -1831,7 +1883,10 @@ export const AppProvider = ({ children }) => {
         setRoleDetails({
           roleName: determined === 'admin' ? 'Administrator' :
             determined === 'team_leader' ? 'Team Leader' :
-              determined === 'hr' ? 'HR Manager' : 'Employee'
+              determined === 'hr' ? 'HR Manager' :
+                determined === 'finance' ? 'Finance' :
+                  determined === 'it' ? 'IT' :
+                    determined === 'management' ? 'Management' : 'Employee'
         });
       }
     }
@@ -1885,6 +1940,33 @@ export const AppProvider = ({ children }) => {
     }
     return null;
   };
+
+  useEffect(() => {
+    const token = localStorage.getItem('auth_token') || localStorage.getItem('token');
+    if (!token || !user) return undefined;
+
+    let active = true;
+    const refreshAuthoritativeRole = async () => {
+      try {
+        const refreshedUser = await refreshUserProfile();
+        if (!refreshedUser && active) {
+          setRolePermissions([]);
+          setIsRoleLoading(false);
+        }
+      } catch (error) {
+        console.error('Could not refresh the signed-in user permissions:', error);
+        if (active) {
+          setRolePermissions([]);
+          setIsRoleLoading(false);
+        }
+      }
+    };
+
+    refreshAuthoritativeRole();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const logoutUser = () => {
     setUser(null);

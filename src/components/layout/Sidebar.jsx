@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import { tabToPath } from '../../utils/navigation.js';
+import { financePermissionModuleForPath, hasPermission } from '../../utils/permissions.js';
 import api from '../../api/axios.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 import { getTeamLeadLeaveStatus } from '../../utils/leaveUtils.js';
@@ -320,7 +321,8 @@ export const Sidebar = ({ onSignOut }) => {
     user,
     currentTab, setCurrentTab,
     isMobileSidebarOpen, setIsMobileSidebarOpen,
-    attendanceStatus, handleCheckOut, userRole
+    attendanceStatus, handleCheckOut, userRole,
+    rolePermissions
   } = useApp();
   const [requestCountState, setRequestCountState] = useState({ role: '', checkIn: 0, leave: 0, employee: 0, deduction: 0 });
   const requestCounts = requestCountState.role === userRole
@@ -790,6 +792,12 @@ export const Sidebar = ({ onSignOut }) => {
 
   const FINANCE_SECTIONS = [
     {
+      title: 'OVERVIEW',
+      items: [
+        { tab: 'finance-overview', label: 'Finance Overview', path: '/finance', icon: CircleDollarSign },
+      ]
+    },
+    {
       title: 'ORGANIZATION & SETUP',
       items: [
         { tab: 'finance-company-profile', label: 'Company Profile', path: '/finance/company-profile', icon: Building2 },
@@ -889,16 +897,35 @@ export const Sidebar = ({ onSignOut }) => {
     }
   ];
 
-  const menuSections =
-    isFinancePanel && userRole === 'admin' ? FINANCE_SECTIONS :
-      userRole === 'admin' ? ADMIN_SECTIONS :
-        userRole === 'hr' ? HR_SECTIONS :
-          userRole === 'team_leader' ? TL_SECTIONS : EMP_SECTIONS;
+  const authorizedFinanceSections = FINANCE_SECTIONS
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => (
+        item.path &&
+        hasPermission(
+          rolePermissions,
+          financePermissionModuleForPath(item.path),
+          'view'
+        )
+      )),
+    }))
+    .filter((section) => section.items.length > 0);
+  const baseMenuSections =
+    userRole === 'admin' ? ADMIN_SECTIONS :
+      userRole === 'hr' ? HR_SECTIONS :
+        userRole === 'team_leader' ? TL_SECTIONS :
+        EMP_SECTIONS;
+  const menuSections = isFinancePanel
+    ? authorizedFinanceSections
+    : [...baseMenuSections, ...authorizedFinanceSections];
 
   const roleLabels = {
     admin: 'Administrator',
     hr: 'HR Manager',
     team_leader: 'Team Leader',
+    finance: 'Finance',
+    it: 'IT',
+    management: 'Management',
     employee: 'Employee'
   };
 
@@ -990,7 +1017,7 @@ export const Sidebar = ({ onSignOut }) => {
                         className="text-[11px] font-medium px-2.5 py-0.5 rounded text-white capitalize leading-tight"
                         style={{ background: 'linear-gradient(106.46deg, #034665 -20.74%, #068DCB 92.5%)' }}
                       >
-                        {userRole === 'admin' ? 'Admin' : (userRole === 'hr' ? 'HR' : (userRole === 'team_leader' ? 'TL' : 'Employee'))}
+                        {roleLabels[userRole] || 'Employee'}
                       </span>
                     </div>
                   </div>

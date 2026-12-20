@@ -94,6 +94,15 @@ export const clearAuth = () => {
 export const normalizeRole = (role) => {
   if (!role) return "";
   const r = String(role).toLowerCase().trim();
+  if (["finance", "finance manager", "finance officer"].includes(r)) {
+    return "finance";
+  }
+  if (["it", "it administrator", "system administrator", "system admin"].includes(r)) {
+    return "it";
+  }
+  if (["ceo", "management", "authorized management"].includes(r)) {
+    return "management";
+  }
   if (
     r === "admin" ||
     r === "administrator" ||
@@ -141,7 +150,7 @@ export const isRoleAllowed = (role) => {
     return false;
   }
   const norm = normalizeRole(r);
-  return ["admin", "employee", "team_leader", "hr"].includes(norm);
+  return ["admin", "employee", "team_leader", "hr", "finance", "it", "management"].includes(norm);
 };
 
 /**
@@ -168,7 +177,7 @@ export const deriveUserRoleFromData = (u, raw, authToken, fallbackStoredRole) =>
     const tokenPayload = decodeToken(authToken);
     if (tokenPayload) {
       const tRole = normalizeRole(tokenPayload.role || tokenPayload.roleName || tokenPayload.userRole);
-      if (tRole && ["admin", "team_leader", "hr"].includes(tRole)) return tRole;
+      if (tRole && ["admin", "team_leader", "hr", "finance", "it", "management"].includes(tRole)) return tRole;
     }
   }
 
@@ -229,11 +238,17 @@ export const deriveUserRoleFromData = (u, raw, authToken, fallbackStoredRole) =>
     return "team_leader";
   }
 
+  const explicitRole = normalizeRole(roleVal);
+  if (["finance", "it", "management"].includes(explicitRole)) return explicitRole;
+
   if (
     roleVal === "admin" ||
     roleVal === "administrator" ||
     roleVal === "superadmin" ||
-    (roleVal.includes("admin") && !roleVal.includes("hr") && !roleVal.includes("lead"))
+    (roleVal.includes("admin") &&
+      !roleVal.includes("hr") &&
+      !roleVal.includes("lead") &&
+      !["it administrator", "system administrator", "system admin"].includes(roleVal))
   ) {
     return "admin";
   }
