@@ -1527,7 +1527,7 @@ export default function Adjustments() {
       // ========================================================
 
       const url =
-        `${API_BASE_URL}/adjustment/update/` +
+        `${API_BASE_URL}/api/adjustment/update/` +
         `${formData.employeeId}/` +
         `${formData.date}`;
 
