@@ -14,42 +14,28 @@ import { showToast } from '../../components/common/Toast.jsx';
 import {
   approveOutsidePermission,
   extractOutsidePermissionRequests,
+  getOutsidePermissionEmployees,
+  getOutsidePermissionRequests,
   getPendingOutsidePermissions,
   rejectOutsidePermission,
+  revokeOutsidePermission,
+  resolveOutsidePermissionEmployee,
 } from '../../services/outsidePermissionService.js';
 
 const PAGE_SIZE = 20;
+const STATUS_TABS = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'revoked', label: 'Revoked' },
+  { value: 'all', label: 'All History' },
+];
 
 const getErrorMessage = (error, fallback) => {
   const responseMessage = error?.response?.data?.message || error?.response?.data?.error;
   return (typeof responseMessage === 'string' && responseMessage.trim()) ||
     error?.message ||
     fallback;
-};
-
-const getEmployeeDetails = (request) => {
-  const employee = (
-    (request?.userId && typeof request.userId === 'object' && request.userId) ||
-    request?.employee ||
-    request?.user ||
-    {}
-  );
-  const name = employee.name ||
-    [employee.firstName, employee.lastName].filter(Boolean).join(' ') ||
-    request?.employeeName ||
-    'Employee details unavailable';
-  const employeeId = employee.uniqueID ||
-    employee.uniqueId ||
-    employee.employeeID ||
-    employee.employeeId ||
-    employee.employeeCode ||
-    (typeof request?.userId === 'string' ? request.userId : '') ||
-    '';
-  const department = typeof employee.department === 'object'
-    ? employee.department?.departmentName || employee.department?.name
-    : employee.department;
-
-  return { name, employeeId, department, email: employee.email || request?.email || '' };
 };
 
 const formatDateTime = (value) => {
@@ -64,25 +50,49 @@ const formatDateTime = (value) => {
 
 export default function OutsidePermissionRequests() {
   const [requests, setRequests] = useState([]);
+  const [employees, setEmployees] = useState([]);
   const [page, setPage] = useState(1);
+  const [filterStatus, setFilterStatus] = useState('pending');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [employeeDirectoryError, setEmployeeDirectoryError] = useState('');
   const [actioningId, setActioningId] = useState('');
   const [rejectingRequest, setRejectingRequest] = useState(null);
   const [remarks, setRemarks] = useState('');
+  const [revokingRequest, setRevokingRequest] = useState(null);
+  const [revokeReason, setRevokeReason] = useState('');
 
-  const loadRequests = useCallback(async (targetPage = page) => {
+  const loadRequests = useCallback(async (targetPage = page, targetStatus = filterStatus) => {
     try {
-      const response = await getPendingOutsidePermissions({
-        page: targetPage,
-        limit: PAGE_SIZE,
-      });
+      const requestPromise = targetStatus === 'pending'
+        ? getPendingOutsidePermissions({ page: targetPage, limit: PAGE_SIZE })
+        : getOutsidePermissionRequests({
+          page: targetPage,
+          limit: PAGE_SIZE,
+          status: targetStatus === 'all' ? undefined : targetStatus.toUpperCase(),
+        });
+      const [requestsResult, employeesResult] = await Promise.allSettled([
+        requestPromise,
+        getOutsidePermissionEmployees(),
+      ]);
+      if (requestsResult.status === 'rejected') throw requestsResult.reason;
+
+      const response = requestsResult.value;
       if (response?.success === false) {
         throw new Error(response.message || 'Could not load outside permission requests.');
       }
 
       const items = extractOutsidePermissionRequests(response);
       setRequests(items);
+      if (employeesResult.status === 'fulfilled') {
+        setEmployees(employeesResult.value);
+        setEmployeeDirectoryError('');
+      } else {
+        setEmployees([]);
+        setEmployeeDirectoryError(
+          getErrorMessage(employeesResult.reason, 'Employee names could not be loaded.')
+        );
+      }
       if (targetPage > 1 && items.length === 0) setPage(targetPage - 1);
     } catch (requestError) {
       const message = getErrorMessage(requestError, 'Could not load outside permission requests.');
@@ -91,7 +101,7 @@ export default function OutsidePermissionRequests() {
     } finally {
       setLoading(false);
     }
-  }, [page]);
+  }, [filterStatus, page]);
 
   useEffect(() => {
     const timerId = window.setTimeout(() => loadRequests(page), 0);
@@ -109,20 +119,25 @@ export default function OutsidePermissionRequests() {
     try {
       const response = action === 'approve'
         ? await approveOutsidePermission(id, actionRemarks)
-        : await rejectOutsidePermission(id, actionRemarks);
+        : action === 'reject'
+          ? await rejectOutsidePermission(id, actionRemarks)
+          : await revokeOutsidePermission(id, actionRemarks);
       if (response?.success === false) {
         throw new Error(response.message || `Could not ${action} this request.`);
       }
 
       showToast(
-        response?.message || `Outside permission request ${action === 'approve' ? 'approved' : 'rejected'}.`,
+        response?.message || `Outside permission request ${action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked'}.`,
         'success'
       );
       setRejectingRequest(null);
       setRemarks('');
+      setRevokingRequest(null);
+      setRevokeReason('');
       setLoading(true);
       setError('');
-      await loadRequests(page);
+      setPage(1);
+      setFilterStatus(action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'revoked');
     } catch (actionError) {
       showToast(getErrorMessage(actionError, `Could not ${action} this request.`), 'error');
     } finally {
@@ -164,8 +179,8 @@ export default function OutsidePermissionRequests() {
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-            <Clock3 size={16} className="text-amber-600" />
-            Pending requests
+            <Clock3 size={16} className="text-sky-700" />
+            {STATUS_TABS.find((tab) => tab.value === filterStatus)?.label} requests
           </div>
           <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">
             {requests.length} shown
@@ -177,21 +192,57 @@ export default function OutsidePermissionRequests() {
             {error}
           </div>
         )}
+        {employeeDirectoryError && (
+          <div role="status" className="mx-4 mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Employee names could not be matched to the user directory: {employeeDirectoryError}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-3" role="tablist" aria-label="Outside permission request status">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={filterStatus === tab.value}
+              onClick={() => {
+                if (filterStatus === tab.value && page === 1) return;
+                setLoading(true);
+                setError('');
+                setPage(1);
+                setFilterStatus(tab.value);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                filterStatus === tab.value
+                  ? 'bg-sky-800 text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
         {loading && requests.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">Loading outside permission requests...</div>
         ) : requests.length === 0 ? (
           <div className="p-10 text-center">
             <CalendarClock size={28} className="mx-auto mb-2 text-slate-300" />
-            <p className="text-sm font-medium text-slate-700">No pending outside permission requests</p>
-            <p className="mt-1 text-xs text-slate-500">New mobile app requests will appear here.</p>
+            <p className="text-sm font-medium text-slate-700">
+              No {filterStatus === 'all' ? '' : `${filterStatus} `}outside permission requests
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {filterStatus === 'pending' ? 'New mobile app requests will appear here.' : 'Requests will remain available here after they are processed.'}
+            </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {requests.map((request, index) => {
               const id = String(request?._id || request?.id || `request-${index}`);
-              const employee = getEmployeeDetails(request);
-              const isPending = String(request?.status || 'PENDING').toUpperCase() === 'PENDING';
+              const employee = resolveOutsidePermissionEmployee(request, employees);
+              const status = String(request?.status || 'PENDING').toUpperCase();
+              const isPending = status === 'PENDING';
+              const isApproved = status === 'APPROVED';
               const isActioning = actioningId === id;
 
               return (
@@ -206,8 +257,16 @@ export default function OutsidePermissionRequests() {
                             {employee.employeeId}
                           </span>
                         )}
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
-                          {request?.status || 'PENDING'}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                          status === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : status === 'REJECTED'
+                              ? 'bg-rose-50 text-rose-700'
+                              : status === 'REVOKED'
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-amber-50 text-amber-700'
+                        }`}>
+                          {status}
                         </span>
                       </div>
 
@@ -263,6 +322,20 @@ export default function OutsidePermissionRequests() {
                         </button>
                       </div>
                     )}
+                    {isApproved && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRevokingRequest(request);
+                          setRevokeReason('');
+                        }}
+                        disabled={Boolean(actioningId)}
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <XCircle size={14} />
+                        Revoke
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -311,7 +384,7 @@ export default function OutsidePermissionRequests() {
           }
         }}
         title="Reject outside permission"
-        subtitle={getEmployeeDetails(rejectingRequest).name}
+        subtitle={resolveOutsidePermissionEmployee(rejectingRequest, employees).name}
         footer={
           <div className="flex items-center justify-end gap-2">
             <button
@@ -346,6 +419,55 @@ export default function OutsidePermissionRequests() {
           rows={4}
           maxLength={500}
           placeholder="Add a reason for rejecting this request"
+          className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
+        />
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(revokingRequest)}
+        size="sm"
+        onClose={() => {
+          if (!actioningId) {
+            setRevokingRequest(null);
+            setRevokeReason('');
+          }
+        }}
+        title="Revoke outside permission"
+        subtitle={resolveOutsidePermissionEmployee(revokingRequest, employees).name}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRevokingRequest(null);
+                setRevokeReason('');
+              }}
+              disabled={Boolean(actioningId)}
+              className="h-9 rounded-md border border-slate-300 px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAction(revokingRequest, 'revoke', revokeReason)}
+              disabled={Boolean(actioningId) || !revokeReason.trim()}
+              className="h-9 rounded-md bg-rose-600 px-4 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+            >
+              {actioningId ? 'Revoking...' : 'Revoke permission'}
+            </button>
+          </div>
+        }
+      >
+        <label htmlFor="outside-permission-revoke-reason" className="block text-xs font-medium text-slate-700">
+          Revoke reason <span className="text-rose-600">*</span>
+        </label>
+        <textarea
+          id="outside-permission-revoke-reason"
+          value={revokeReason}
+          onChange={(event) => setRevokeReason(event.target.value)}
+          rows={4}
+          maxLength={500}
+          placeholder="Explain why this permission is being revoked"
           className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600"
         />
       </Modal>
