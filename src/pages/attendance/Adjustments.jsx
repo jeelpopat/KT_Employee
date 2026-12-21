@@ -1350,17 +1350,6 @@ export default function Adjustments() {
     setNotification("");
 
     try {
-      const token =
-        localStorage.getItem(
-          "token"
-        );
-
-      if (!token) {
-        throw new Error(
-          "No authentication token found. Please login again."
-        );
-      }
-
       let payload = {};
 
       // ========================================================
@@ -1527,9 +1516,9 @@ export default function Adjustments() {
       // ========================================================
 
       const url =
-        `${API_BASE_URL}/api/adjustment/update/` +
-        `${formData.employeeId}/` +
-        `${formData.date}`;
+        `/api/adjustment/update/` +
+        `${encodeURIComponent(formData.employeeId)}/` +
+        `${encodeURIComponent(formData.date)}`;
 
       console.log(
         "===================================="
@@ -1567,27 +1556,16 @@ export default function Adjustments() {
       // API CALL
       // ========================================================
 
-      let response = await fetch(url, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
+      const response = await api.request({
+        url,
+        method: method.toLowerCase(),
+        data: payload,
       });
 
-      const contentType = response.headers.get("content-type");
-
-      if (!contentType || !contentType.includes("application/json")) {
-        const text = await response.text();
-        console.error("Server response:", text);
-        throw new Error("Server returned invalid response.");
-      }
-
-      let data = await response.json();
+      const data = response.data;
 
       // If backend returns an error or attendance record missing, throw error so ONLY error message is shown
-      if (!response.ok || !data?.success) {
+      if (!data?.success) {
         throw new Error(
           data?.message ||
           data?.error ||
@@ -1654,6 +1632,8 @@ export default function Adjustments() {
       );
 
       const errorMsg =
+        error?.response?.data?.message ||
+        error?.response?.data?.error ||
         error?.message ||
         "Something went wrong saving attendance adjustment.";
 

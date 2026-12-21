@@ -488,6 +488,7 @@ export const Sidebar = ({ onSignOut }) => {
       items: [
         { tab: 'admin-attendance-logs', label: 'Attendance Logs', icon: AttendanceLogsIcon },
         { tab: 'admin-checkin-requests', label: 'Check-in Requests', icon: CheckInsIcon, requestCount: requestCounts.checkIn },
+        { tab: 'admin-outside-permissions', label: 'Outside Permission Requests', icon: CheckInsIcon },
         { tab: 'admin-leave-requests', label: 'Leave Requests', icon: LeaveRequestsIcon, requestCount: requestCounts.leave },
         { tab: 'admin-adjustments', label: 'Adjustments', icon: AdjustmentsIcon },
         { tab: 'admin-holidays', label: 'Holidays and Events', icon: HolidaysIcon },
@@ -590,6 +591,7 @@ export const Sidebar = ({ onSignOut }) => {
         { tab: 'leave', label: 'My Leaves', icon: LeaveRequestsIcon },
         { tab: 'admin-attendance-logs', label: 'Attendance Logs', icon: AttendanceLogsIcon },
         { tab: 'admin-checkin-requests', label: 'Check-in Requests', icon: CheckInsIcon, requestCount: requestCounts.checkIn },
+        { tab: 'admin-outside-permissions', label: 'Outside Permission Requests', icon: CheckInsIcon },
         { tab: 'admin-leave-requests', label: 'Leave Requests', icon: LeaveRequestsIcon, requestCount: requestCounts.leave },
         { tab: 'admin-adjustments', label: 'Adjustments', icon: AdjustmentsIcon },
         { tab: 'admin-holidays', label: 'Holidays and Events', icon: HolidaysIcon },

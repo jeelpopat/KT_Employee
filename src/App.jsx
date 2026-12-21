@@ -36,6 +36,7 @@ const AdminDashboardView = lazy(() => import('./pages/Dashboard.jsx'));
 const AdminPerformanceView = lazy(() => import('./pages/Performance.jsx'));
 const AdminAttendanceLogsView = lazy(() => import('./pages/attendance/AttendanceLogs.jsx'));
 const AdminCheckInRequestsView = lazy(() => import('./pages/attendance/CheckInRequest.jsx'));
+const AdminOutsidePermissionRequestsView = lazy(() => import('./pages/attendance/OutsidePermissionRequests.jsx'));
 const AdminLeaveRequestsView = lazy(() => import('./pages/attendance/LeaveRequest.jsx'));
 const AdminAdjustmentsView = lazy(() => import('./pages/attendance/Adjustments.jsx'));
 const AdminHolidaysView = lazy(() => import('./pages/attendance/Holidays.jsx'));
@@ -241,6 +242,8 @@ const MainLayout = ({ handleSignOut }) => {
       case 'admin-checkin-requests':
       case 'team-checkin-requests':
       case 'checkin-requests': return <AdminCheckInRequestsView />;
+      case 'admin-outside-permissions':
+        return (userRole === 'admin' || userRole === 'hr') ? <AdminOutsidePermissionRequestsView /> : <AdminDashboardView />;
       case 'admin-leave-requests': return <AdminLeaveRequestsView />;
       case 'admin-adjustments': return <AdminAdjustmentsView />;
       case 'admin-holidays': return <AdminHolidaysView />;
