@@ -762,7 +762,15 @@ export default function CheckInRequest() {
   const [savingAttendanceRules, setSavingAttendanceRules] = useState(false);
   const [attendanceRulesFormError, setAttendanceRulesFormError] = useState("");
   const [attendanceRulesSaveMessage, setAttendanceRulesSaveMessage] = useState("");
-  const isAdminOrHr = ["admin", "hr"].includes(String(userRole || contextUser?.role || "").toLowerCase().trim());
+  const normalizedApproverRole = String(userRole || contextUser?.role || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[-\s]+/g, "_");
+  const isAdminOrHr =
+    normalizedApproverRole === "admin" ||
+    normalizedApproverRole === "super_admin" ||
+    normalizedApproverRole === "hr" ||
+    normalizedApproverRole === "human_resources";
   const isTeamLead =
     userRole === 'team_leader' ||
     userRole === 'team lead' ||
@@ -1157,6 +1165,11 @@ export default function CheckInRequest() {
     type,
     reason = ""
   ) => {
+    if (!isAdminOrHr) {
+      setError("Only Admin and HR users can approve or reject check-in requests.");
+      return;
+    }
+
     const reqObj =
       typeof target === "object" && target !== null
         ? target
@@ -1498,6 +1511,10 @@ export default function CheckInRequest() {
   // OPEN REJECT MODAL
   // ============================================================
   const openRejectModal = (request) => {
+    if (!isAdminOrHr) {
+      setError("Only Admin and HR users can approve or reject check-in requests.");
+      return;
+    }
     setRejectingRequest(request);
     setRejectionReason("");
     setError("");
@@ -1954,9 +1971,11 @@ export default function CheckInRequest() {
                   <th className="py-3 px-4 text-center font-semibold whitespace-nowrap">
                     Status
                   </th>
-                  <th className="py-3 px-4 text-center font-semibold whitespace-nowrap">
-                    Action
-                  </th>
+                  {isAdminOrHr && (
+                    <th className="py-3 px-4 text-center font-semibold whitespace-nowrap">
+                      Action
+                    </th>
+                  )}
                 </tr>
               </thead>
 
@@ -2047,45 +2066,47 @@ export default function CheckInRequest() {
                     </td>
 
                     {/* Action */}
-                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                      {String(req.approvalStatus || "").toLowerCase().trim() === "pending" ? (
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            disabled={Boolean(actioningId)}
-                            onClick={() => handleAction(req, "approve")}
-                            className="h-7 sm:h-8 px-3 text-xs font-medium text-white bg-[#034665] hover:bg-[#02334a] rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
-                          >
-                            {actioningId === req.id && (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            )}
-                            Approve
-                          </button>
+                    {isAdminOrHr && (
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {String(req.approvalStatus || "").toLowerCase().trim() === "pending" ? (
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              disabled={Boolean(actioningId)}
+                              onClick={() => handleAction(req, "approve")}
+                              className="h-7 sm:h-8 px-3 text-xs font-medium text-white bg-[#034665] hover:bg-[#02334a] rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
+                            >
+                              {actioningId === req.id && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                              Approve
+                            </button>
 
-                          <button
-                            type="button"
-                            disabled={Boolean(actioningId)}
-                            onClick={() => openRejectModal(req)}
-                            className="h-7 sm:h-8 px-3 text-xs font-medium text-[#034665] bg-white border border-[#034665]/40 hover:bg-slate-50 rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
+                            <button
+                              type="button"
+                              disabled={Boolean(actioningId)}
+                              onClick={() => openRejectModal(req)}
+                              className="h-7 sm:h-8 px-3 text-xs font-medium text-[#034665] bg-white border border-[#034665]/40 hover:bg-slate-50 rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : String(req.approvalStatus || "").toLowerCase().trim() === "approved" ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-md select-none">
+                            <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                            <span>{req.autoApproved ? "Auto_Approved" : "Approved"}</span>
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-md select-none"
+                            title={req.rejectionReason || "Attendance rejected"}
                           >
-                            Reject
-                          </button>
-                        </div>
-                      ) : String(req.approvalStatus || "").toLowerCase().trim() === "approved" ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded-md select-none">
-                          <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                          <span>{req.autoApproved ? "Auto_Approved" : "Approved"}</span>
-                        </span>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/80 rounded-md select-none"
-                          title={req.rejectionReason || "Attendance rejected"}
-                        >
-                          <XCircle size={13} className="text-rose-600 shrink-0" />
-                          <span>Rejected</span>
-                        </span>
-                      )}
-                    </td>
+                            <XCircle size={13} className="text-rose-600 shrink-0" />
+                            <span>Rejected</span>
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
