@@ -7,7 +7,13 @@ import {
 } from 'lucide-react';
 import { useApp, resolveEmployeeName, fetchLiveUserProfile } from '../../context/AppContext.jsx';
 import api, { BASE_URL } from '../../api/axios.js';
-import { getTodayAttendance } from '../../services/attendanceService.js';
+import {
+  breakIn,
+  breakOut,
+  checkIn,
+  checkOut,
+  getTodayAttendance
+} from '../../services/attendanceService.js';
 import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
 import { showToast } from '../common/Toast.jsx';
 import {
@@ -1556,196 +1562,115 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     return () => window.removeEventListener('kt_auto_checkout_triggered', handleExternalAutoCheckout);
   }, [fetchTodayAttendance]);
 
-  // Extract real user ID from JWT token or user profile (never employee document ID)
-  const getRealAuthUserId = () => {
-    try {
-      const token = localStorage.getItem('auth_token');
-      if (token) {
-        const parts = token.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-          const tId = payload.id || payload._id || payload.userId || payload.sub;
-          if (tId && /^[a-fA-F0-9]{24}$/.test(String(tId))) return String(tId);
-        }
-      }
-    } catch (e) { }
-
-    const storedUser = (() => {
-      try {
-        const s = localStorage.getItem('auth_user');
-        return s ? JSON.parse(s) : null;
-      } catch (e) { return null; }
-    })();
-
-    const u = storedUser || user || {};
-    const cand = u.user?._id || (typeof u.user === 'string' ? u.user : null) || u._id;
-    if (cand && /^[a-fA-F0-9]{24}$/.test(String(cand))) return String(cand);
-    return null;
-  };
-
-  const handleAttendanceAction = async (endpoint, basePayload, actionType) => {
+  const handleAttendanceAction = async (actionType) => {
     const todayStr = new Date().toISOString().split('T')[0];
     const todayLocalStr = new Date().toLocaleDateString('en-CA');
     const nowIso = new Date().toISOString();
     const nowLocal = formatISOToLocalTime(nowIso);
-
-    const realUserId = getRealAuthUserId();
-
-    // Break Out must never fall back to a legacy URL that may map to checkout.
-    const endpointCandidates = [endpoint];
-    if (endpoint === '/api/attendance/check-in') {
-      endpointCandidates.push('/api/attendance/checkin');
-    } else if (endpoint === '/api/attendance/break/start') {
-      endpointCandidates.push('/api/attendance/break-in', '/api/attendance/break/in');
-    } else if (endpoint === '/api/attendance/check-out') {
-      endpointCandidates.push('/api/attendance/checkout');
-    }
-
-    const effectiveUserType = user?.role || user?.user?.role || 'employee';
-
-    // Prepare full base object incorporating standard schema
-    const standardFields = { ...basePayload };
-    if (actionType === 'check_in') {
-      standardFields.officeStartTime = standardFields.officeStartTime || "10:00";
-      standardFields.presentHours = standardFields.presentHours || 8;
-    } else if (actionType === 'check_out') {
-      standardFields.checkoutType = standardFields.checkoutType || "MANUAL";
-      standardFields.remarks = standardFields.remarks || "Manual checkout";
-    }
-
-    const attendancePayload = {
-      ...standardFields,
-      userType: effectiveUserType,
-      userId: realUserId || undefined
+    const attendanceActions = {
+      check_in: checkIn,
+      break_start: breakIn,
+      break_end: breakOut,
+      check_out: checkOut
     };
-
-    const payloadVariants = [attendancePayload];
     setGeoError('');
     setIsActionLoading(true);
 
     try {
-      let response = null;
-      let lastErr = null;
-
-      outerLoop:
-      for (const ep of endpointCandidates) {
-        for (const pl of payloadVariants) {
-          try {
-            response = await api.post(ep, pl, {
-              headers: { 'x-client-platform': 'web' }
-            });
-            if (response && (response.status === 200 || response.status === 201)) {
-              break outerLoop;
-            }
-          } catch (postErr) {
-            lastErr = postErr;
-            if (postErr.response?.status === 404) {
-              break; // Try next candidate endpoint URL
-            }
-            const msg = (postErr.response?.data?.message || postErr.response?.data?.error || '').toLowerCase();
-            // Don't retry different payloads if backend gave a domain-level message (e.g. already marked, already checked in)
-            if (
-              msg.includes('already checked') ||
-              msg.includes('already marked') ||
-              msg.includes('already on break') ||
-              msg.includes('already clocked') ||
-              msg.includes('already in break') ||
-              msg.includes('already checked out')
-            ) {
-              break outerLoop;
-            }
-          }
-        }
-      }
-
-      if (!response && lastErr) {
-        throw lastErr;
-      }
-
+      const requestAttendanceAction = attendanceActions[actionType];
+      if (!requestAttendanceAction) throw new Error('Unsupported attendance action.');
+      const response = await requestAttendanceAction();
       const resData = response?.data;
-
+      const responseStatus = String(resData?.status || '').toLowerCase();
       if (
-        response?.status === 200 ||
-        response?.status === 201 ||
-        resData?.success ||
-        resData?.status === 'success' ||
-        resData?.attendance ||
-        resData?.data
+        resData?.success === false ||
+        resData?.data?.success === false ||
+        responseStatus === 'error' ||
+        responseStatus === 'failed'
       ) {
-        setGeoError('');
+        throw new Error(
+          resData?.message ||
+          resData?.error ||
+          resData?.data?.message ||
+          resData?.data?.error ||
+          'Attendance action was not accepted by the server.'
+        );
+      }
 
-        if (actionType === 'check_in') {
-          const newAttId = resData?.attendance?._id || resData?.data?._id || resData?.attendanceId || resData?._id;
-          if (newAttId && /^[0-9a-fA-F]{24}$/.test(String(newAttId))) {
-            try {
-              localStorage.setItem('kt_current_attendance_id', String(newAttId));
-            } catch (e) {}
-          }
+      setGeoError('');
 
-          const attObj = resData?.attendance || resData?.data?.attendance || resData?.data || resData;
-          const attApprv = String(attObj?.approvalStatus || resData?.approvalStatus || '').toLowerCase().trim();
-          const attStat = String(attObj?.status || resData?.status || '').toLowerCase().trim();
-          const attAdmin = String(attObj?.adminStatus || resData?.adminStatus || '').toLowerCase().trim();
+      if (actionType === 'check_in') {
+        const newAttId = resData?.attendance?._id || resData?.data?._id || resData?.attendanceId || resData?._id;
+        if (newAttId && /^[0-9a-fA-F]{24}$/.test(String(newAttId))) {
+          try {
+            localStorage.setItem('kt_current_attendance_id', String(newAttId));
+          } catch (e) {}
+        }
 
-          const isExplicitlyApproved = Boolean(
-            attObj?.isApproved === true ||
-            attApprv === 'approved' ||
-            attStat === 'approved' ||
-            attAdmin === 'approved'
-          );
+        const attObj = resData?.attendance || resData?.data?.attendance || resData?.data || resData;
+        const attApprv = String(attObj?.approvalStatus || resData?.approvalStatus || '').toLowerCase().trim();
+        const attStat = String(attObj?.status || resData?.status || '').toLowerCase().trim();
+        const attAdmin = String(attObj?.adminStatus || resData?.adminStatus || '').toLowerCase().trim();
 
-          const isExplicitlyRejected = Boolean(
-            attObj?.isRejected === true ||
-            attApprv.includes('reject') ||
-            attStat.includes('reject') ||
-            attAdmin.includes('reject')
-          );
+        const isExplicitlyApproved = Boolean(
+          attObj?.isApproved === true ||
+          attApprv === 'approved' ||
+          attStat === 'approved' ||
+          attAdmin === 'approved'
+        );
 
-          // Store authentic dynamic requested check-in time for display
-          const backendCheckInIso = attObj?.approvedCheckInTime || attObj?.checkInTime || attObj?.inTime || attObj?.punchIn;
-          const dynamicCheckInTime = backendCheckInIso ? formatISOToLocalTime(backendCheckInIso) : nowLocal;
-          localStorage.setItem('kt_check_in_time_str', dynamicCheckInTime);
-          localStorage.setItem('kt_check_in_ts_' + todayStr, String(Date.now()));
-          localStorage.setItem('kt_check_in_ts_' + todayLocalStr, String(Date.now()));
-          setCheckInTimeDisplay(dynamicCheckInTime);
+        const isExplicitlyRejected = Boolean(
+          attObj?.isRejected === true ||
+          attApprv.includes('reject') ||
+          attStat.includes('reject') ||
+          attAdmin.includes('reject')
+        );
 
-          if (isExplicitlyRejected) {
-            localStorage.removeItem('kt_checked_in_' + todayStr);
-            localStorage.removeItem('kt_checked_in_' + todayLocalStr);
-            localStorage.removeItem('kt_attendance_pending_' + todayStr);
-            localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
-            localStorage.setItem('kt_attendance_rejected_' + todayStr, 'true');
-            localStorage.setItem('kt_attendance_rejected_' + todayLocalStr, 'true');
-            setAttendanceStatus('rejected');
-            if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('rejected');
-            setActionsAvailable({ canCheckIn: false, canStartBreak: false, canEndBreak: false, canCheckOut: false });
-            setGeoError("Your check-in request was rejected by admin.");
-          } else if (isExplicitlyApproved) {
-            localStorage.removeItem('kt_attendance_pending_' + todayStr);
-            localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
-            localStorage.removeItem('kt_attendance_rejected_' + todayStr);
-            localStorage.removeItem('kt_attendance_rejected_' + todayLocalStr);
-            localStorage.setItem('kt_checked_in_' + todayStr, 'true');
-            localStorage.setItem('kt_checked_in_' + todayLocalStr, 'true');
-            localStorage.removeItem('kt_checked_out_' + todayStr);
-            localStorage.removeItem('kt_checked_out_' + todayLocalStr);
-            setAttendanceStatus('checked_in');
-            if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('checked_in');
-            setActionsAvailable({ canCheckIn: false, canStartBreak: true, canEndBreak: false, canCheckOut: true });
-            setGeoError('');
-          } else {
-            // Check-in request submitted to admin for approval -> status: PENDING
-            localStorage.setItem('kt_attendance_pending_' + todayStr, 'true');
-            localStorage.setItem('kt_attendance_pending_' + todayLocalStr, 'true');
-            localStorage.removeItem('kt_checked_in_' + todayStr);
-            localStorage.removeItem('kt_checked_in_' + todayLocalStr);
-            localStorage.removeItem('kt_checked_out_' + todayStr);
-            localStorage.removeItem('kt_checked_out_' + todayLocalStr);
-            setAttendanceStatus('pending');
-            if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('pending');
-            setActionsAvailable({ canCheckIn: false, canStartBreak: false, canEndBreak: false, canCheckOut: false });
-            setGeoError("Your check-in request is pending admin approval. Please wait for admin approval.");
-          }
+        // Store authentic dynamic requested check-in time for display
+        const backendCheckInIso = attObj?.approvedCheckInTime || attObj?.checkInTime || attObj?.inTime || attObj?.punchIn;
+        const dynamicCheckInTime = backendCheckInIso ? formatISOToLocalTime(backendCheckInIso) : nowLocal;
+        localStorage.setItem('kt_check_in_time_str', dynamicCheckInTime);
+        localStorage.setItem('kt_check_in_ts_' + todayStr, String(Date.now()));
+        localStorage.setItem('kt_check_in_ts_' + todayLocalStr, String(Date.now()));
+        setCheckInTimeDisplay(dynamicCheckInTime);
+
+        if (isExplicitlyRejected) {
+          localStorage.removeItem('kt_checked_in_' + todayStr);
+          localStorage.removeItem('kt_checked_in_' + todayLocalStr);
+          localStorage.removeItem('kt_attendance_pending_' + todayStr);
+          localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
+          localStorage.setItem('kt_attendance_rejected_' + todayStr, 'true');
+          localStorage.setItem('kt_attendance_rejected_' + todayLocalStr, 'true');
+          setAttendanceStatus('rejected');
+          if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('rejected');
+          setActionsAvailable({ canCheckIn: false, canStartBreak: false, canEndBreak: false, canCheckOut: false });
+          setGeoError("Your check-in request was rejected by admin.");
+        } else if (isExplicitlyApproved) {
+          localStorage.removeItem('kt_attendance_pending_' + todayStr);
+          localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
+          localStorage.removeItem('kt_attendance_rejected_' + todayStr);
+          localStorage.removeItem('kt_attendance_rejected_' + todayLocalStr);
+          localStorage.setItem('kt_checked_in_' + todayStr, 'true');
+          localStorage.setItem('kt_checked_in_' + todayLocalStr, 'true');
+          localStorage.removeItem('kt_checked_out_' + todayStr);
+          localStorage.removeItem('kt_checked_out_' + todayLocalStr);
+          setAttendanceStatus('checked_in');
+          if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('checked_in');
+          setActionsAvailable({ canCheckIn: false, canStartBreak: true, canEndBreak: false, canCheckOut: true });
+          setGeoError('');
+        } else {
+          // Check-in request submitted to admin for approval -> status: PENDING
+          localStorage.setItem('kt_attendance_pending_' + todayStr, 'true');
+          localStorage.setItem('kt_attendance_pending_' + todayLocalStr, 'true');
+          localStorage.removeItem('kt_checked_in_' + todayStr);
+          localStorage.removeItem('kt_checked_in_' + todayLocalStr);
+          localStorage.removeItem('kt_checked_out_' + todayStr);
+          localStorage.removeItem('kt_checked_out_' + todayLocalStr);
+          setAttendanceStatus('pending');
+          if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('pending');
+          setActionsAvailable({ canCheckIn: false, canStartBreak: false, canEndBreak: false, canCheckOut: false });
+          setGeoError("Your check-in request is pending admin approval. Please wait for admin approval.");
+        }
         } else if (actionType === 'break_start') {
           localStorage.setItem('kt_on_break_' + todayStr, 'true');
           localStorage.setItem('kt_on_break_' + todayLocalStr, 'true');
@@ -1788,10 +1713,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
           setActionsAvailable({ canCheckIn: false, canStartBreak: false, canEndBreak: false, canCheckOut: false });
         }
 
-        await syncDashboardAndAttendance(actualUserId);
-      } else {
-        setGeoError(resData?.message || "Action failed.");
-      }
+      await syncDashboardAndAttendance(actualUserId);
     } catch (err) {
       const errMsg = err.response?.data?.message || err.response?.data?.error || err.message || "Server Error. Please try again.";
       const lowerMsg = (errMsg || '').toLowerCase();
@@ -1830,7 +1752,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
         lowerMsg.includes('already signed out');
 
       if (actionType === 'check_in' && isAlreadyCheckedIn) {
-        const existingAttendance = await syncDashboardAndAttendance(actualUserId || realUserId);
+        const existingAttendance = await syncDashboardAndAttendance(actualUserId);
         if (!existingAttendance) {
           setGeoError('A check-in record already exists, but its approval status could not be verified. Please refresh or contact an admin.');
         }
@@ -1845,23 +1767,8 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
         setGeoError('');
         await syncDashboardAndAttendance(actualUserId);
       } else if (actionType === 'break_end' && isNotOnBreak) {
-        // Recover to working state and give the geofence monitor the normal break-out grace period.
-        const resumeWorkTs = String(Date.now());
-        const breakOutTime = formatISOToLocalTime(new Date().toISOString());
-        localStorage.removeItem('kt_on_break_' + todayStr);
-        localStorage.removeItem('kt_on_break_' + todayLocalStr);
-        localStorage.removeItem('kt_active_break_started_at_' + todayStr);
-        localStorage.removeItem('kt_active_break_started_at_' + todayLocalStr);
-        localStorage.setItem('kt_last_break_out_' + todayStr, breakOutTime);
-        localStorage.setItem('kt_resume_work_ts_' + todayStr, resumeWorkTs);
-        localStorage.setItem('kt_resume_work_ts_' + todayLocalStr, resumeWorkTs);
-        const curB = parseInt(localStorage.getItem('kt_break_count_' + todayStr) || '0', 10);
-        setAttendanceStatus('checked_in');
-        if (setGlobalAttendanceStatus) setGlobalAttendanceStatus('checked_in');
-        setBreakOutTimeDisplay(breakOutTime);
-        setActionsAvailable({ canCheckIn: false, canStartBreak: curB < 2, canEndBreak: false, canCheckOut: true });
-        setGeoError('');
         await syncDashboardAndAttendance(actualUserId);
+        setGeoError('The server reports that no active break is available to end. Attendance status has been refreshed.');
       } else if (actionType === 'check_out' && isAlreadyCheckedOut) {
         localStorage.setItem('kt_checked_out_' + todayStr, 'true');
         localStorage.setItem('kt_checked_out_' + todayLocalStr, 'true');
@@ -1959,11 +1866,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
   // --- Strict Mapped Action Payloads (matching attendanceService protocol) ---
   const onCheckInClick = async () => {
     if (!actionsAvailable.canCheckIn) return;
-    await handleAttendanceAction('/api/attendance/check-in', {
-      officeStartTime: "10:00",
-      presentHours: 8,
-      approvalRequired: true
-    }, 'check_in');
+    await handleAttendanceAction('check_in');
   };
 
   const onStartBreakClick = async () => {
@@ -1979,7 +1882,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     }
     const isoNow = new Date().toISOString();
     setActiveBreakIsoStart(isoNow);
-    await handleAttendanceAction('/api/attendance/break/start', {}, 'break_start');
+    await handleAttendanceAction('break_start');
   };
 
   const onResumeWorkClick = async () => {
@@ -1991,7 +1894,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     localStorage.setItem('kt_break_out_action_ts_' + todayLocalStr, breakOutActionTimestamp);
 
     try {
-      await handleAttendanceAction('/api/attendance/break/end', {}, 'break_end');
+      await handleAttendanceAction('break_end');
     } finally {
       localStorage.removeItem('kt_break_out_action_ts_' + todayStr);
       localStorage.removeItem('kt_break_out_action_ts_' + todayLocalStr);
@@ -2000,10 +1903,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
 
   const onCheckOutClick = async () => {
     if (!actionsAvailable.canCheckOut) return;
-    await handleAttendanceAction('/api/attendance/check-out', {
-      checkoutType: 'MANUAL',
-      remarks: 'Manual checkout'
-    }, 'check_out');
+    await handleAttendanceAction('check_out');
   };
 
   const formatDateDayMonth = (isoString) => {

@@ -27,7 +27,7 @@ await checkOut();
 assert.deepEqual(
   requests.map(({ url, data }) => ({ url, data: JSON.parse(data) })),
   [
-    { url: '/api/attendance/check-in', data: {} },
+    { url: '/api/attendance/check-in', data: { approvalRequired: true } },
     { url: '/api/attendance/break/start', data: {} },
     { url: '/api/attendance/break/end', data: {} },
     { url: '/api/attendance/check-out', data: {} }
