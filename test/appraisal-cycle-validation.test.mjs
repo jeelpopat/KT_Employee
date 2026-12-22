@@ -6,6 +6,7 @@ import {
 import api from '../src/api/axios.js';
 import {
   appraisalApi,
+  buildAppraisalCyclePayload,
   getAppraisalActivationDetails,
   getAppraisalFieldErrors,
   getAppraisalErrorMessage,
@@ -64,6 +65,10 @@ assert.match(
   validateAppraisalCycle({ ...validCycle, endDate: '2026-11-30' }).endDate,
   /start date/i
 );
+assert.match(
+  validateAppraisalCycle({ ...validCycle, endDate: validCycle.startDate }).endDate,
+  /after the start date/i
+);
 assert.equal(
   getAppraisalErrorMessage({
     response: {
@@ -76,6 +81,40 @@ assert.equal(
 assert.deepEqual(getAppraisalFieldErrors({
   response: { data: { errors: [{ field: 'name', message: 'Required' }] } },
 }), { name: 'Required' });
+assert.deepEqual(getAppraisalFieldErrors({
+  response: { data: { errors: { reviewer: { employeeName: 'Sample Employee', reason: 'No Team Lead assigned' } } } },
+}), { reviewer: 'No Team Lead assigned' });
+const structuredReadiness = {
+  ready: false,
+  eligibleEmployees: 37,
+  validReviewerAssignments: 26,
+  missingReviewerAssignments: 9,
+  invalidReviewerAssignments: 2,
+  issues: [
+    { type: 'missing_reviewer', employeeName: 'Sample Employee', reason: 'No Team Lead assigned' },
+    { type: 'invalid_reviewer', employee: { name: 'Another Employee', employeeId: 'E-2' }, reason: 'Reviewer is inactive' },
+  ],
+};
+const structuredActivationError = {
+  response: {
+    status: 422,
+    data: {
+      success: false,
+      message: { detail: 'Reviewer validation failed' },
+      data: structuredReadiness,
+    },
+  },
+};
+assert.deepEqual(getAppraisalActivationDetails(structuredActivationError), structuredReadiness);
+assert.doesNotMatch(getAppraisalErrorMessage(structuredActivationError), /\[object Object\]/);
+assert.equal(structuredReadiness.eligibleEmployees, 37);
+assert.equal(structuredReadiness.validReviewerAssignments, 26);
+assert.equal(structuredReadiness.missingReviewerAssignments, 9);
+assert.equal(structuredReadiness.invalidReviewerAssignments, 2);
+assert.throws(
+  () => buildAppraisalCyclePayload({ ...validCycle, startDate: '2026-02-31' }),
+  /Invalid appraisal date/
+);
 assert.deepEqual(
   normalizeAppraisalCollection({
     data: { data: { records: [{ id: 'record-1' }] }, pagination: { page: 2, limit: 1, total: 3 } },
@@ -158,6 +197,18 @@ assert.deepEqual(getAppraisalActivationDetails({
   ready: false,
   issues: [{ employeeName: 'Sample Employee', reason: 'No HR reviewer assigned' }],
 });
+
+api.defaults.adapter = async (config) => ({
+  data: {
+    success: true,
+    data: { activationReadiness: { ready: false, eligibleEmployees: 37 } },
+  },
+  status: 200,
+  statusText: 'OK',
+  headers: {},
+  config,
+});
+await assert.rejects(appraisalApi.activateCycle('cycle-123'), /server did not confirm/i);
 
 let cycleDetailRequest;
 api.defaults.adapter = async (config) => {

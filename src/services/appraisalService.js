@@ -4,6 +4,27 @@ const RESPONSE_KEYS = ['data', 'result', 'payload'];
 const COLLECTION_KEYS = ['items', 'records', 'cycles', 'appraisals', 'results', 'history', 'auditLogs', 'logs'];
 const PAGINATION_KEYS = ['page', 'limit', 'pageSize', 'total', 'totalCount', 'count', 'totalPages', 'pages', 'hasNext', 'hasPrevious'];
 const RESOURCE_KEYS = ['dashboard', 'cycle', 'record', 'appraisal', 'report', 'reports'];
+const READINESS_COUNT_KEYS = [
+  'eligibleEmployees',
+  'eligibleEmployeeCount',
+  'eligibleEmployeesCount',
+  'validReviewerAssignments',
+  'missingReviewerAssignments',
+  'invalidReviewerAssignments',
+];
+
+const formatErrorValue = (value) => {
+  if (value === undefined || value === null || value === '') return '';
+  if (Array.isArray(value)) return value.map(formatErrorValue).filter(Boolean).join('; ');
+  if (typeof value !== 'object') return String(value);
+
+  const message = value.message ?? value.msg ?? value.reason ?? value.error ?? value.detail ?? value.description;
+  if (message !== undefined) return formatErrorValue(message);
+  return Object.entries(value)
+    .map(([field, detail]) => `${field.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ')}: ${formatErrorValue(detail)}`)
+    .filter((entry) => !entry.endsWith(': '))
+    .join('; ');
+};
 
 export const unwrapAppraisalResponse = (response) => {
   let value = response?.data ?? response;
@@ -51,8 +72,11 @@ export const normalizeAppraisalCollection = (response) => {
 const ok = (response) => unwrapAppraisalResponse(response);
 
 const toIsoDateTime = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) {
+    throw new Error(`Invalid appraisal date: ${value}`);
+  }
   const date = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime())) {
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
     throw new Error(`Invalid appraisal date: ${value}`);
   }
   return date.toISOString();
@@ -83,13 +107,13 @@ export const getAppraisalFieldErrors = (error) => {
   if (Array.isArray(validationDetails)) {
     return Object.fromEntries(validationDetails
       .filter((item) => item && typeof item === 'object')
-      .map((item) => [item.field || item.path || item.param, item.message || item.msg || item.error])
+      .map((item) => [item.field || item.path || item.param, formatErrorValue(item.message || item.msg || item.error || item)])
       .filter(([field, message]) => field && message));
   }
   if (validationDetails && typeof validationDetails === 'object') {
     return Object.fromEntries(Object.entries(validationDetails).map(([field, messages]) => [
       field,
-      Array.isArray(messages) ? messages.join(', ') : String(messages),
+      formatErrorValue(messages),
     ]));
   }
   return {};
@@ -107,35 +131,52 @@ export const getAppraisalErrorMessage = (error) => {
   if (status === 401) return 'Session expired or authentication is invalid.';
   if (status === 403) return 'You do not have permission to perform this appraisal action.';
   if (status === 404) return 'The requested appraisal resource was not found.';
-  if (status === 409) return error?.response?.data?.message || 'This record changed in another session. The latest version was refreshed; review your changes before retrying.';
+  if (status === 409) return formatErrorValue(error?.response?.data?.message) || 'This record changed in another session. The latest version was refreshed; review your changes before retrying.';
   if (status === 422 || status === 400) {
-    return detailMessage || responseData?.message || 'The submitted appraisal data failed backend validation.';
+    return detailMessage || formatErrorValue(responseData?.message) || 'The submitted appraisal data failed backend validation.';
   }
   if (status >= 500) return 'The appraisal service is currently unavailable. Please try again later.';
-  return error?.response?.data?.message || error?.message || 'Could not complete the appraisal request.';
+  return formatErrorValue(error?.response?.data?.message) || error?.message || 'Could not complete the appraisal request.';
 };
 
 export const getAppraisalActivationDetails = (error) => {
-  let value = error?.response?.data;
-  for (let depth = 0; depth < 5 && value && !Array.isArray(value); depth += 1) {
-    const details = [
+  const visit = (value, depth = 0) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 6) return null;
+    const readinessKeys = [
       value.activationReadiness,
       value.readiness,
       value.validationResult,
       value.validation,
       value.reviewerValidation,
+    ];
+    const nestedReadiness = readinessKeys.find((candidate) => candidate !== undefined && candidate !== null);
+    if (nestedReadiness !== undefined) return nestedReadiness;
+
+    if (value.ready !== undefined || READINESS_COUNT_KEYS.some((key) => value[key] !== undefined)) {
+      return value;
+    }
+
+    const issueKeys = [
       value.reviewerIssues,
       value.issues,
       value.invalidEmployees,
       value.affectedEmployees,
+      value.missingReviewerAssignments,
+      value.invalidReviewerAssignments,
       value.errors,
       value.details,
       value.validationErrors,
-    ].find((candidate) => candidate !== undefined && candidate !== null);
-    if (details !== undefined) return details;
-    value = value.data ?? value.result ?? value.payload;
-  }
-  return null;
+    ];
+    const issueDetails = issueKeys.find((candidate) => candidate !== undefined && candidate !== null);
+    if (issueDetails !== undefined) return issueDetails;
+
+    for (const key of RESPONSE_KEYS) {
+      const nested = visit(value[key], depth + 1);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  return visit(error?.response?.data);
 };
 
 export const appraisalApi = {
@@ -147,8 +188,18 @@ export const appraisalApi = {
   activateCycle: async (id) => {
     const response = await api.post(`/api/appraisals/cycles/${id}/activate`);
     const result = unwrapAppraisalResponse(response);
-    if (response?.data?.success === false || result?.success === false || result?.activated === false) {
-      const error = new Error(response?.data?.message || result?.message || 'The server did not confirm appraisal cycle activation.');
+    const readiness = getAppraisalActivationDetails({ response: { data: response?.data } });
+    if (
+      response?.data?.success === false
+      || result?.success === false
+      || result?.activated === false
+      || readiness?.ready === false
+    ) {
+      const error = new Error(
+        formatErrorValue(response?.data?.message)
+        || formatErrorValue(result?.message)
+        || 'The server did not confirm appraisal cycle activation.'
+      );
       error.response = { ...response, data: response.data };
       throw error;
     }

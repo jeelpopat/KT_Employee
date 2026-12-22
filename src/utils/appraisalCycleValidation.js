@@ -32,9 +32,9 @@ export const validateAppraisalCycle = (form) => {
   if (
     isValidDate(form?.startDate) &&
     isValidDate(form?.endDate) &&
-    form.endDate < form.startDate
+    form.endDate <= form.startDate
   ) {
-    errors.endDate = 'End date must be on or after the start date.';
+    errors.endDate = 'End date must be after the start date.';
   }
 
   if (
