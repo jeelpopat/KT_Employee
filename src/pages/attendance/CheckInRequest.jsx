@@ -1117,8 +1117,15 @@ export default function CheckInRequest() {
     fetchPendingRequests(newStatus, selectedDate, false);
   };
 
+  const handleSummaryStatusChange = (newStatus) => {
+    const nextStatus = filterStatus === newStatus ? "all" : newStatus;
+    setFilterStatus(nextStatus);
+    setSelectedDate("");
+    fetchPendingRequests(nextStatus, "", false);
+  };
+
   const handleDateChange = (newDate) => {
-    const date = newDate || getTodayLocal();
+    const date = newDate || "";
     setSelectedDate(date);
     fetchPendingRequests(filterStatus, date, false);
   };
@@ -1839,8 +1846,8 @@ export default function CheckInRequest() {
             <button
               key={item.key}
               type="button"
-              onClick={() => handleFilterStatusChange(filterStatus === item.key ? "all" : item.key)}
-              title={`Click to filter by ${item.label}`}
+              onClick={() => handleSummaryStatusChange(item.key)}
+              title={`Click to filter by ${item.label} across all dates`}
               className="relative flex items-center h-[60px] w-full text-left cursor-pointer transition-transform hover:scale-[1.01]"
             >
               {/* Left accent bar */}

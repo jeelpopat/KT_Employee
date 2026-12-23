@@ -1538,9 +1538,9 @@ export default function Employees() {
             {/* ==================================================
                   DESKTOP TABLE (Clean White Row Background, Navy Headers)
               ================================================== */}
-            <div className="hidden lg:block overflow-x-auto rounded-xl border border-slate-200/80">
+            <div className="hidden lg:block max-h-[480px] overflow-auto rounded-xl border border-slate-200/80">
               <table className="w-full text-xs font-poppins">
-                <thead style={{ backgroundColor: "#0346651A" }}>
+                <thead className="sticky top-0 z-10" style={{ backgroundColor: "#e5edf0" }}>
                   <tr className="border-b border-slate-200/80">
                     <th className="px-3 py-3.5 text-left text-xs font-semibold text-[#034665] font-poppins w-14">
                       NO

@@ -17,6 +17,10 @@ import { showToast } from '../common/Toast.jsx';
 import { getWebPushToken } from '../../services/webPushNotifications.js';
 import { openNotificationDestination } from '../../utils/notificationNavigation.js';
 import { filterAndSortAnnouncements } from '../../utils/announcementUtils.js';
+import {
+  getNotificationContentKey,
+  shouldShowNotificationToast,
+} from '../../utils/notificationToastDedupe.js';
 
 let notificationAudio;
 
@@ -87,7 +91,12 @@ const getNotificationKey = (notification) => {
 const showNotificationToast = (notification, fallbackTitle) => {
   const title = notification.title || fallbackTitle;
   const message = notification.message || 'You have a new update.';
-  showToast(`${title}: ${message}`, 'info', 6000, getNotificationKey(notification));
+  showToast(
+    `${title}: ${message}`,
+    'info',
+    6000,
+    getNotificationContentKey(notification, fallbackTitle)
+  );
 };
 
 const isDeletableAdminNotification = (notification) => {
@@ -157,6 +166,7 @@ export const Header = ({ onSignOut }) => {
   const activeNotificationSessionRef = useRef(null);
   const notificationSocketCleanupRef = useRef(null);
   const displayedSocketNotificationIdsRef = useRef(new Set());
+  const displayedNotificationContentKeysRef = useRef(new Set());
 
   // --- Global Announcement Management States (Admin) ---
   const [announcements, setAnnouncements] = useState([]);
@@ -475,13 +485,25 @@ export const Header = ({ onSignOut }) => {
           const key = getNotificationKey(notification);
           return !notification.isRead && key && !previousIds.has(key);
         });
-      const socketArrivals = newlyArrived.filter((notification) => (
+      const displayedNotifications = newlyArrived.filter((notification) => {
+        const contentKey = getNotificationContentKey(notification, 'New Admin Notification');
+        if (displayedNotificationContentKeysRef.current.has(contentKey)) return false;
+        displayedNotificationContentKeysRef.current.add(contentKey);
+        return shouldShowNotificationToast({
+          notification,
+          fallbackTitle: 'New Admin Notification',
+          userId: notificationUserId,
+          storage: window.localStorage,
+        });
+      });
+      const socketArrivals = displayedNotifications.filter((notification) => (
         pendingSocketNotificationIdsRef.current.has(getNotificationKey(notification))
       ));
 
-      if (newlyArrived.length > 0) {
-        if (socketArrivals.length === 0) playNotificationTone();
-        newlyArrived.forEach((notification) => {
+      if (displayedNotifications.length > 0) {
+        playNotificationTone();
+        if (socketArrivals.length > 0) showDesktopNotification();
+        displayedNotifications.forEach((notification) => {
           showNotificationToast(notification, 'New Admin Notification');
         });
       }
@@ -497,7 +519,7 @@ export const Header = ({ onSignOut }) => {
     } catch (err) {
       console.error('Error in fetchAdminNotificationsFeed:', err);
     }
-  }, [fetchAdminAnnouncements, isAdmin]);
+  }, [fetchAdminAnnouncements, isAdmin, notificationUserId]);
 
   const handleAdminMarkAsRead = async (id, e) => {
     if (e) e.stopPropagation();
@@ -746,13 +768,25 @@ export const Header = ({ onSignOut }) => {
             const key = getNotificationKey(notification);
             return !notification.isRead && key && !previousIds.has(key);
           });
-        const socketArrivals = newlyArrived.filter((notification) => (
+        const displayedNotifications = newlyArrived.filter((notification) => {
+          const contentKey = getNotificationContentKey(notification, 'Kevalon Notification');
+          if (displayedNotificationContentKeysRef.current.has(contentKey)) return false;
+          displayedNotificationContentKeysRef.current.add(contentKey);
+          return shouldShowNotificationToast({
+            notification,
+            fallbackTitle: 'Kevalon Notification',
+            userId: notificationUserId,
+            storage: window.localStorage,
+          });
+        });
+        const socketArrivals = displayedNotifications.filter((notification) => (
           pendingSocketNotificationIdsRef.current.has(getNotificationKey(notification))
         ));
 
-        if (newlyArrived.length > 0) {
-          if (socketArrivals.length === 0) playNotificationTone();
-          newlyArrived.forEach((notification) => {
+        if (displayedNotifications.length > 0) {
+          playNotificationTone();
+          if (socketArrivals.length > 0) showDesktopNotification();
+          displayedNotifications.forEach((notification) => {
             showNotificationToast(notification, 'Kevalon Notification');
           });
         }
@@ -770,7 +804,7 @@ export const Header = ({ onSignOut }) => {
     } catch (error) {
       console.error('Failed to fetch employee notifications:', error);
     }
-  }, []);
+  }, [notificationUserId]);
 
   useEffect(() => {
     let token;
@@ -793,6 +827,7 @@ export const Header = ({ onSignOut }) => {
       previousEmployeeNotificationIdsRef.current = null;
       pendingSocketNotificationIdsRef.current.clear();
       displayedSocketNotificationIdsRef.current.clear();
+      displayedNotificationContentKeysRef.current.clear();
       setAdminNotifications([]);
       setAdminUnreadCount(0);
       setEmployeeNotifications([]);
@@ -822,8 +857,6 @@ export const Header = ({ onSignOut }) => {
       if (displayedSocketNotificationIdsRef.current.has(key)) return;
       displayedSocketNotificationIdsRef.current.add(key);
       pendingSocketNotificationIdsRef.current.add(key);
-      playNotificationTone();
-      showDesktopNotification();
       fetchCurrentNotifications();
     };
 

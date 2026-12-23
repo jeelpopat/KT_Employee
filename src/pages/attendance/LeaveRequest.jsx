@@ -2191,7 +2191,7 @@ export default function LeaveRequest() {
             {/* ==================================================
                   DESKTOP TABLE (Clean White Row Background, Navy Headers)
               ================================================== */}
-            <div className="hidden lg:block overflow-x-auto rounded-xl border border-slate-200/80">
+            <div className="hidden lg:block max-h-[480px] overflow-auto rounded-xl border border-slate-200/80">
               <table className="w-full min-w-[1280px] table-fixed text-xs font-poppins">
                 <colgroup>
                   <col className="w-[4%]" />
@@ -2207,7 +2207,7 @@ export default function LeaveRequest() {
                   <col className="w-[13%]" />
                 </colgroup>
 
-                <thead style={{ backgroundColor: "#0346651A" }}>
+                <thead className="sticky top-0 z-10" style={{ backgroundColor: "#e5edf0" }}>
                   <tr className="border-b border-slate-200/80">
                     <th className="px-3 py-3.5 text-left text-xs font-semibold text-[#034665] font-poppins min-w-[45px]">
                       No.

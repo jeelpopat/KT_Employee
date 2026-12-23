@@ -2803,9 +2803,9 @@ const EmployeeRequests = () => {
               {filteredUsers.length} {filteredUsers.length === 1 ? 'request' : 'requests'}
             </span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="max-h-[480px] overflow-auto">
             <table className="w-full min-w-[1050px] border-collapse text-left">
-              <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Request ID</th>
                   <th className="px-4 py-3">Employee</th>
