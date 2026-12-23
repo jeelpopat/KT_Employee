@@ -15,15 +15,15 @@ const READINESS_COUNT_KEYS = [
 
 const formatErrorValue = (value) => {
   if (value === undefined || value === null || value === '') return '';
-  if (Array.isArray(value)) return value.map(formatErrorValue).filter(Boolean).join('; ');
+  if (Array.isArray(value)) return [...new Set(value.map(formatErrorValue).filter(Boolean))].join('; ');
   if (typeof value !== 'object') return String(value);
 
   const message = value.message ?? value.msg ?? value.reason ?? value.error ?? value.detail ?? value.description;
   if (message !== undefined) return formatErrorValue(message);
-  return Object.entries(value)
+  return [...new Set(Object.entries(value)
     .map(([field, detail]) => `${field.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ')}: ${formatErrorValue(detail)}`)
     .filter((entry) => !entry.endsWith(': '))
-    .join('; ');
+  )].join('; ');
 };
 
 export const unwrapAppraisalResponse = (response) => {
@@ -102,8 +102,12 @@ export const buildAppraisalCyclePayload = (form) => {
 
 export const getAppraisalFieldErrors = (error) => {
   const validationDetails = error?.response?.data?.errors
-    || error?.response?.data?.details
-    || error?.response?.data?.validationErrors;
+    || error?.response?.data?.validationErrors
+    || error?.response?.data?.details?.validationErrors
+    || error?.response?.data?.details?.fieldErrors;
+  const readinessDetails = error?.response?.data?.details?.readiness
+    || error?.response?.data?.details?.activationReadiness;
+  if (!validationDetails && readinessDetails) return {};
   if (Array.isArray(validationDetails)) {
     return Object.fromEntries(validationDetails
       .filter((item) => item && typeof item === 'object')
@@ -115,6 +119,14 @@ export const getAppraisalFieldErrors = (error) => {
       field,
       formatErrorValue(messages),
     ]));
+  }
+  const details = error?.response?.data?.details;
+  if (details && typeof details === 'object' && !Array.isArray(details)
+    && !('readiness' in details) && !('activationReadiness' in details)) {
+    return Object.fromEntries(Object.entries(details).map(([field, messages]) => [
+      field,
+      formatErrorValue(messages),
+    ]).filter(([, message]) => message));
   }
   return {};
 };
@@ -140,53 +152,122 @@ export const getAppraisalErrorMessage = (error) => {
 };
 
 export const getAppraisalActivationDetails = (error) => {
-  const visit = (value, depth = 0) => {
+  const visit = (value, depth = 0, seen = new Set()) => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 6) return null;
-    const readinessKeys = [
-      value.activationReadiness,
-      value.readiness,
-      value.validationResult,
-      value.validation,
-      value.reviewerValidation,
-    ];
-    const nestedReadiness = readinessKeys.find((candidate) => candidate !== undefined && candidate !== null);
-    if (nestedReadiness !== undefined) return nestedReadiness;
+    if (seen.has(value)) return null;
+    seen.add(value);
 
     if (value.ready !== undefined || READINESS_COUNT_KEYS.some((key) => value[key] !== undefined)) {
       return value;
     }
 
-    const issueKeys = [
-      value.reviewerIssues,
-      value.issues,
-      value.invalidEmployees,
-      value.affectedEmployees,
-      value.missingReviewerAssignments,
-      value.invalidReviewerAssignments,
-      value.errors,
-      value.details,
-      value.validationErrors,
-    ];
-    const issueDetails = issueKeys.find((candidate) => candidate !== undefined && candidate !== null);
-    if (issueDetails !== undefined) return issueDetails;
-
-    for (const key of RESPONSE_KEYS) {
-      const nested = visit(value[key], depth + 1);
+    for (const key of [
+      'activationReadiness', 'readiness', 'reviewerValidation', 'validationResult',
+      'data', 'result', 'payload', 'details', 'validation', 'errors',
+    ]) {
+      const nested = visit(value[key], depth + 1, seen);
       if (nested) return nested;
     }
+
+    if ([
+      'reviewerIssues', 'issues', 'invalidEmployees', 'affectedEmployees',
+      'missingReviewerAssignments', 'invalidReviewerAssignments', 'validationErrors',
+    ].some((key) => value[key] !== undefined && value[key] !== null)) return value;
     return null;
   };
   return visit(error?.response?.data);
 };
 
+export const normalizeAppraisalReadiness = (value) => {
+  const source = unwrapAppraisalResponse(value);
+  const nestedReadiness = source.activationReadiness
+    || source.readiness
+    || source.reviewerValidation
+    || source.validationResult;
+  const readinessDetails = getAppraisalActivationDetails({ response: { data: source } });
+  const readiness = nestedReadiness && typeof nestedReadiness === 'object'
+    ? { ...readinessDetails, ...nestedReadiness }
+    : readinessDetails;
+  if (!readiness) return null;
+
+  const summary = readiness.counts || readiness.summary || {};
+  const reviewers = readiness.reviewerAssignments || readiness.reviewers || {};
+  const count = (...candidates) => {
+    const candidate = candidates.find((item) => item !== undefined && item !== null && item !== '');
+    if (Array.isArray(candidate)) return candidate.length;
+    if (candidate && typeof candidate === 'object') {
+      const nestedCount = candidate.count ?? candidate.total;
+      if (nestedCount !== undefined && nestedCount !== null) return Number(nestedCount);
+      if (Array.isArray(candidate.items)) return candidate.items.length;
+      if (Array.isArray(candidate.employees)) return candidate.employees.length;
+      return undefined;
+    }
+    if (candidate === undefined) return undefined;
+    const parsed = Number(candidate);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+  const issues = Array.isArray(readiness.issues) ? readiness.issues : [];
+  const errors = Array.isArray(readiness.errors) ? readiness.errors : [];
+
+  return {
+    ...readiness,
+    eligibleEmployees: count(
+      readiness.eligibleEmployees, readiness.eligibleEmployeeCount, readiness.eligibleEmployeesCount,
+      summary.eligibleEmployees, summary.eligibleEmployeeCount,
+    ),
+    validReviewerAssignments: count(
+      readiness.validReviewerAssignments, readiness.validReviewerAssignmentCount, readiness.validReviewers,
+      summary.validReviewerAssignments, reviewers.valid, reviewers.validCount,
+    ),
+    missingReviewerAssignments: count(
+      readiness.missingReviewerAssignments, readiness.missingReviewerAssignmentCount,
+      readiness.missingReviewerAssignmentsCount, readiness.missingReviewerEmployees,
+      summary.missingReviewerAssignments, reviewers.missingCount,
+    ),
+    invalidReviewerAssignments: count(
+      readiness.invalidReviewerAssignments, readiness.invalidReviewerAssignmentCount,
+      readiness.invalidReviewerAssignmentsCount, readiness.invalidReviewerEmployees,
+      summary.invalidReviewerAssignments, reviewers.invalidCount,
+    ),
+    issues,
+    errors,
+  };
+};
+
+const encodeSegment = (value) => encodeURIComponent(String(value || ''));
+
 export const appraisalApi = {
   dashboard: async (config = {}) => ok(await api.get('/api/appraisals/dashboard', { ttl: 0, ...config })),
   listCycles: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/cycles', { params, ttl: 0, ...config })),
-  getCycle: async (id, config = {}) => ok(await api.get(`/api/appraisals/cycles/${id}`, { ttl: 0, ...config })),
+  getCycle: async (id, config = {}) => ok(await api.get(`/api/appraisals/cycles/${encodeSegment(id)}`, { ttl: 0, ...config })),
   createCycle: (payload) => api.post('/api/appraisals/cycles', buildAppraisalCyclePayload(payload)),
-  updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${id}`, buildAppraisalCyclePayload(payload)),
+  updateCycle: (id, payload) => api.patch(`/api/appraisals/cycles/${encodeSegment(id)}`, buildAppraisalCyclePayload(payload)),
+  getCycleReadiness: async (id, config = {}) => ok(await api.get(
+    `/api/appraisals/cycles/${encodeSegment(id)}/activation-readiness`,
+    { ttl: 0, ...config },
+  )),
+  listEligibleEmployees: async (id, params = {}, config = {}) => ok(await api.get(
+    `/api/appraisals/cycles/${encodeSegment(id)}/eligible-employees`,
+    { params, ttl: 0, ...config },
+  )),
+  listReviewers: async (id, params = {}, config = {}) => ok(await api.get(
+    `/api/appraisals/cycles/${encodeSegment(id)}/reviewers`,
+    { params, ttl: 0, ...config },
+  )),
+  getReviewerAssignments: async (id, config = {}) => ok(await api.get(
+    `/api/appraisals/cycles/${encodeSegment(id)}/reviewer-assignments`,
+    { ttl: 0, ...config },
+  )),
+  saveReviewerAssignments: (id, payload) => api.put(
+    `/api/appraisals/cycles/${encodeSegment(id)}/reviewer-assignments`,
+    payload,
+  ),
+  saveReviewerAssignment: (id, employeeId, payload) => api.put(
+    `/api/appraisals/cycles/${encodeSegment(id)}/reviewer-assignments/${encodeSegment(employeeId)}`,
+    payload,
+  ),
   activateCycle: async (id) => {
-    const response = await api.post(`/api/appraisals/cycles/${id}/activate`);
+    const response = await api.post(`/api/appraisals/cycles/${encodeSegment(id)}/activate`);
     const result = unwrapAppraisalResponse(response);
     const readiness = getAppraisalActivationDetails({ response: { data: response?.data } });
     if (
@@ -205,9 +286,9 @@ export const appraisalApi = {
     }
     return response;
   },
-  closeCycle: (id) => api.post(`/api/appraisals/cycles/${id}/close`),
-  archiveCycle: (id) => api.post(`/api/appraisals/cycles/${id}/archive`),
-  cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${id}/cancel`, payload),
+  closeCycle: (id) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/close`),
+  archiveCycle: (id) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/archive`),
+  cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/cancel`, payload),
   listRecords: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/records', { params, ttl: 0, ...config })),
   getRecord: async (id, config = {}) => ok(await api.get(`/api/appraisals/records/${id}`, { ttl: 0, ...config })),
   saveSelfAssessment: (id, payload) => {

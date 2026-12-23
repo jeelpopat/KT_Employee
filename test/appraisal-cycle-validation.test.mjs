@@ -11,6 +11,7 @@ import {
   getAppraisalFieldErrors,
   getAppraisalErrorMessage,
   normalizeAppraisalCollection,
+  normalizeAppraisalReadiness,
 } from '../src/services/appraisalService.js';
 
 const validCycle = {
@@ -111,6 +112,32 @@ assert.equal(structuredReadiness.eligibleEmployees, 37);
 assert.equal(structuredReadiness.validReviewerAssignments, 26);
 assert.equal(structuredReadiness.missingReviewerAssignments, 9);
 assert.equal(structuredReadiness.invalidReviewerAssignments, 2);
+assert.deepEqual(
+  normalizeAppraisalReadiness({
+    success: true,
+    data: {
+      cycleId: 'cycle-123',
+      readiness: {
+        eligibleEmployees: 37,
+        validReviewerAssignments: 26,
+        missingReviewerAssignments: 9,
+        invalidReviewerAssignments: 2,
+        ready: false,
+        issues: [],
+        errors: [],
+      },
+    },
+  }),
+  {
+    eligibleEmployees: 37,
+    validReviewerAssignments: 26,
+    missingReviewerAssignments: 9,
+    invalidReviewerAssignments: 2,
+    ready: false,
+    issues: [],
+    errors: [],
+  }
+);
 assert.throws(
   () => buildAppraisalCyclePayload({ ...validCycle, startDate: '2026-02-31' }),
   /Invalid appraisal date/

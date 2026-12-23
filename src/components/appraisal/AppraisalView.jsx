@@ -5,7 +5,7 @@ import {
   ShieldCheck, Users, X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
-import { appraisalApi, getAppraisalActivationDetails, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection, unwrapAppraisalResponse } from '../../services/appraisalService.js';
+import { appraisalApi, getAppraisalActivationDetails, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection, normalizeAppraisalReadiness, unwrapAppraisalResponse } from '../../services/appraisalService.js';
 import { getUserCompanyId } from '../../utils/auth.js';
 import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
 import {
@@ -52,10 +52,7 @@ const countValue = (...values) => {
   const count = Number(value);
   return Number.isFinite(count) ? count : 0;
 };
-const getCycleReadiness = (cycle) => cycle?.activationReadiness
-  || cycle?.readiness
-  || cycle?.reviewerValidation
-  || (cycle?.ready !== undefined || cycle?.validReviewerAssignments !== undefined ? cycle : undefined);
+const getCycleReadiness = (cycle) => normalizeAppraisalReadiness(cycle);
 const cycleReadinessFailed = (cycle, activationFailure) =>
   getCycleReadiness(cycle)?.ready === false
   || (activationFailure?.cycleId === getId(cycle) && activationFailure.details?.ready === false);
@@ -66,6 +63,20 @@ const getEligibleEmployeeCount = (cycle) => {
     cycle?.eligibleEmployees, cycle?.eligibleEmployeeCount, cycle?.eligibleEmployeesCount,
     cycle?.eligibility?.count,
   ].find((value) => value !== undefined && value !== null && value !== '');
+};
+const readinessCanActivate = (readiness) => {
+  if (readiness?.ready !== true || readiness.errors?.length) return false;
+  const counts = [
+    readiness.eligibleEmployees,
+    readiness.validReviewerAssignments,
+    readiness.missingReviewerAssignments,
+    readiness.invalidReviewerAssignments,
+  ];
+  return counts.every((value) => Number.isFinite(value))
+    && readiness.eligibleEmployees > 0
+    && readiness.missingReviewerAssignments === 0
+    && readiness.invalidReviewerAssignments === 0
+    && readiness.validReviewerAssignments === readiness.eligibleEmployees;
 };
 const progressValue = (row) => {
   const progress = Number(row?.progress ?? row?.completionPercentage);
@@ -124,6 +135,11 @@ export const AppraisalView = ({ initialTab }) => {
   const [showCycleForm, setShowCycleForm] = useState(false);
   const [cycleFormErrors, setCycleFormErrors] = useState({});
   const [activationFailure, setActivationFailure] = useState(null);
+  const [cycleReadinessById, setCycleReadinessById] = useState({});
+  const [readinessLoadingCycleId, setReadinessLoadingCycleId] = useState('');
+  const [activationConfirmation, setActivationConfirmation] = useState(null);
+  const [reviewerIssuesFocus, setReviewerIssuesFocus] = useState(false);
+  const [cycleConfigurationError, setCycleConfigurationError] = useState('');
   const [editingCycle, setEditingCycle] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [cycleForm, setCycleForm] = useState({
@@ -133,6 +149,7 @@ export const AppraisalView = ({ initialTab }) => {
   });
   const [selectedCycle, setSelectedCycle] = useState(null);
   const requestRef = useRef({ controller: null, id: 0 });
+  const activationInFlightRef = useRef(false);
   const companyId = getUserCompanyId(user);
   const userIdentity = user?._id || user?.id || user?.userId || user?.employeeId || '';
 
@@ -317,12 +334,16 @@ export const AppraisalView = ({ initialTab }) => {
   const runAction = async (message, action, options = {}) => {
     try {
       setLoading(true);
+      setCycleConfigurationError('');
       try {
         await action();
       } catch (requestError) {
         options.onError?.(requestError);
         if (tab === 'cycles') {
           setCycleFormErrors((previous) => ({ ...previous, ...getAppraisalFieldErrors(requestError) }));
+          if (!Object.keys(getAppraisalFieldErrors(requestError)).length) {
+            setCycleConfigurationError(getAppraisalErrorMessage(requestError));
+          }
         }
         if (requestError?.response?.status === 409 && selectedRecord && getId(selectedRecord)) {
           try {
@@ -331,8 +352,9 @@ export const AppraisalView = ({ initialTab }) => {
             console.error('Could not refresh conflicted appraisal record:', refreshError);
           }
         }
-        showToast(getAppraisalErrorMessage(requestError), 'error');
-        setError(getAppraisalErrorMessage(requestError));
+        const errorMessage = getAppraisalErrorMessage(requestError);
+        showToast(errorMessage, 'error');
+        if (tab !== 'cycles') setError(errorMessage);
         return false;
       }
 
@@ -379,117 +401,152 @@ export const AppraisalView = ({ initialTab }) => {
     }
   };
 
-  const activateAppraisalCycle = async (cycle) => {
+  const refreshCycleReadiness = async (cycleId) => {
+    const response = await appraisalApi.getCycleReadiness(cycleId);
+    const readiness = normalizeAppraisalReadiness(response);
+    if (!readiness || typeof readiness.ready !== 'boolean') {
+      throw new Error('The backend returned an incomplete appraisal readiness response.');
+    }
+    setCycleReadinessById((previous) => ({ ...previous, [cycleId]: readiness }));
+    setCycles((previous) => previous.map((item) => getId(item) === cycleId
+      ? { ...item, status: response.status || item.status, activationReadiness: readiness }
+      : item));
+    return { response, readiness };
+  };
+
+  const checkCycleReadiness = async (cycle) => {
     const cycleId = getId(cycle);
     if (!cycleId) {
-      showToast('Cannot activate this cycle: cycle ID is missing.', 'error');
+      showToast('Cannot check readiness: cycle ID is missing.', 'error');
       return;
     }
-    let currentCycle;
+    setReadinessLoadingCycleId(cycleId);
+    setActivationFailure(null);
     try {
-      currentCycle = await appraisalApi.getCycle(cycleId);
-      setCycles((previous) => previous.map((item) => getId(item) === cycleId ? currentCycle : item));
-      setSelectedCycle((previous) => getId(previous) === cycleId ? currentCycle : previous);
+      const { response, readiness } = await refreshCycleReadiness(cycleId);
+      if (!readinessCanActivate(readiness)) {
+        const status = response.status || cycle.status || cycle.cycleStatus || '';
+        const issueCount = Number(readiness.missingReviewerAssignments || 0)
+          + Number(readiness.invalidReviewerAssignments || 0);
+        const message = readiness.ready === false
+          ? `${issueCount} employees require reviewer assignment corrections before activation.`
+          : 'The backend readiness response is incomplete. Activation remains blocked until all required readiness values are confirmed.';
+        setActivationFailure({ cycleId, details: readiness, status, message });
+        showToast(readiness.ready === false ? 'Cycle is not ready for activation.' : 'Readiness could not be confirmed.', 'warning');
+        return;
+      }
+      setActivationConfirmation({
+        cycle: { ...cycle, ...response, activationReadiness: readiness },
+        readiness,
+      });
     } catch (requestError) {
-      showToast(`Could not check current cycle readiness: ${getAppraisalErrorMessage(requestError)}`, 'error');
-      return;
-    }
-
-    const readiness = getCycleReadiness(currentCycle);
-    if (readiness?.ready === false) {
+      const message = getAppraisalErrorMessage(requestError);
       setActivationFailure({
         cycleId,
-        details: readiness,
-        status: currentCycle.status || currentCycle.cycleStatus || '',
-        message: 'Backend readiness validation failed. Resolve the reviewer assignment issues before activation.',
+        details: normalizeAppraisalReadiness(getAppraisalActivationDetails(requestError)),
+        status: cycle.status || cycle.cycleStatus || '',
+        message,
       });
-      return;
+      showToast(message, 'error');
+    } finally {
+      setReadinessLoadingCycleId('');
     }
-    const eligibleCount = getEligibleEmployeeCount(currentCycle);
-    const reviewerStatus = readiness?.ready === true ? 'Ready' : 'Not provided by API';
-    const reviewerSummary = readiness?.reviewerAssignments || readiness?.reviewers || {};
-    const reviewerCounts = readiness
-      ? `Valid reviewers: ${reviewerAssignmentCount(readiness.validReviewerAssignments ?? readiness.validReviewers ?? reviewerSummary.validCount ?? reviewerSummary.valid)}, missing: ${reviewerAssignmentCount(readiness.missingReviewerAssignments ?? readiness.missingReviewerEmployees ?? reviewerSummary.missing, readiness.missingReviewerAssignmentCount ?? readiness.missingReviewerAssignmentsCount ?? reviewerSummary.missingCount)}, invalid: ${reviewerAssignmentCount(readiness.invalidReviewerAssignments ?? readiness.invalidReviewerEmployees ?? reviewerSummary.invalid, readiness.invalidReviewerAssignmentCount ?? readiness.invalidReviewerAssignmentsCount ?? reviewerSummary.invalidCount)}`
-      : 'Reviewer assignment counts: Not provided by API';
-    if (!window.confirm(
-      `Activate "${getName(currentCycle, 'this cycle')}"?\nEligible employees: ${eligibleCount ?? 'Not provided by API'}\nReviewer readiness: ${reviewerStatus}\n${reviewerCounts}`
-    )) {
-      return;
-    }
+  };
+
+  const activateAppraisalCycle = async () => {
+    if (!activationConfirmation || activationInFlightRef.current) return;
+    const { cycle } = activationConfirmation;
+    const cycleId = getId(cycle);
+    if (!cycleId) return;
+    activationInFlightRef.current = true;
+    setReadinessLoadingCycleId(cycleId);
     setActivationFailure(null);
-    let activationResponse;
-    const activated = await runAction('Appraisal cycle activated.', async () => {
-      activationResponse = await appraisalApi.activateCycle(cycleId);
-    }, {
-      suppressSuccessToast: true,
-      onError: (requestError) => {
-        const details = getAppraisalActivationDetails(requestError);
+    try {
+      const { readiness } = await refreshCycleReadiness(cycleId);
+      if (!readinessCanActivate(readiness)) {
+        setActivationConfirmation(null);
+        const issueCount = Number(readiness.missingReviewerAssignments || 0)
+          + Number(readiness.invalidReviewerAssignments || 0);
+        const message = readiness.ready === false
+          ? `${issueCount} employees require reviewer assignment corrections before activation.`
+          : 'Current activation readiness is incomplete. Review the cycle configuration before retrying.';
         setActivationFailure({
           cycleId,
-          details,
-          message: getAppraisalErrorMessage(requestError),
+          details: readiness,
+          status: cycle.status || cycle.cycleStatus || '',
+          message,
         });
-      },
-    });
-    if (!activated) {
-      try {
-        const refreshedCycle = await appraisalApi.getCycle(cycleId);
-        setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
-        setSelectedCycle((previous) => getId(previous) === cycleId ? refreshedCycle : previous);
-        const status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
-        setActivationFailure((previous) => previous?.cycleId === cycleId
-          ? { ...previous, status: String(status) }
-          : previous);
-      } catch (refreshError) {
-        setError(`Activation was not confirmed. Could not refresh the cycle status: ${getAppraisalErrorMessage(refreshError)}`);
-      }
-      return;
-    }
-
-    try {
-      const [refreshedCycle, recordResult] = await Promise.all([
-        appraisalApi.getCycle(cycleId),
-        appraisalApi.listRecords({ page: 1, limit: 20 }),
-      ]);
-      setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
-      setSelectedCycle(refreshedCycle);
-      setRecords(asArray(recordResult));
-
-      const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '')
-        .toLowerCase().replace(/[\s-]+/g, '_');
-      if (!['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
-        const message = refreshedStatus
-          ? `The activation response succeeded, but refreshed cycle details report status "${refreshedCycle.status || refreshedCycle.cycleStatus}".`
-          : 'The activation response succeeded, but refreshed cycle details did not confirm an Active status.';
-        setActivationFailure({ cycleId, status: refreshedCycle.status || refreshedCycle.cycleStatus, message });
-        setError(message);
+        showToast('Cycle is not ready for activation.', 'warning');
         return;
       }
 
-      const activationResult = unwrapAppraisalResponse(activationResponse);
-      const generatedCountCandidates = [
-        activationResult?.generatedRecordCount,
-        activationResult?.generatedRecordsCount,
-        activationResult?.createdRecordCount,
-        activationResult?.recordsCreated,
-        activationResult?.records?.length,
-        activationResponse?.data?.generatedRecordCount,
-        activationResponse?.data?.generatedRecordsCount,
-        activationResponse?.data?.createdRecordCount,
-        activationResponse?.data?.recordsCreated,
-        activationResponse?.data?.records?.length,
-        refreshedCycle.generatedRecordCount,
-      ];
-      const generatedCount = generatedCountCandidates.find((value) =>
-        value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value))
-      );
-      if (generatedCount !== undefined) {
-        showToast(`Appraisal cycle activated. ${Number(generatedCount)} employee appraisal record(s) generated.`, 'success');
-      } else {
-        showToast('Appraisal cycle activated. The backend did not include a generated record count.', 'success');
+      setActivationConfirmation(null);
+      let activationResponse;
+      const activated = await runAction('Appraisal cycle activated.', async () => {
+        activationResponse = await appraisalApi.activateCycle(cycleId);
+      }, {
+        suppressSuccessToast: true,
+        onError: (requestError) => {
+          setActivationFailure({
+            cycleId,
+            details: normalizeAppraisalReadiness(getAppraisalActivationDetails(requestError)),
+            message: getAppraisalErrorMessage(requestError),
+          });
+        },
+      });
+      if (!activated) {
+        try {
+          const refreshedCycle = await appraisalApi.getCycle(cycleId);
+          setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+          setSelectedCycle((previous) => getId(previous) === cycleId ? refreshedCycle : previous);
+          const status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
+          setActivationFailure((previous) => previous?.cycleId === cycleId
+            ? { ...previous, status: String(status) }
+            : previous);
+        } catch {
+          // The activation error has already been reported; keep its structured panel.
+        }
+        return;
       }
-    } catch (refreshError) {
-      setError(`The activation request succeeded, but cycle details or employee appraisal records could not be refreshed: ${getAppraisalErrorMessage(refreshError)}`);
+
+      try {
+        const [refreshedCycle, recordResult] = await Promise.all([
+          appraisalApi.getCycle(cycleId),
+          appraisalApi.listRecords({ page: 1, limit: 20 }),
+        ]);
+        setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+        setSelectedCycle(refreshedCycle);
+        setRecords(asArray(recordResult));
+
+        const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '')
+          .toLowerCase().replace(/[\s-]+/g, '_');
+        if (!['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
+          const message = refreshedStatus
+            ? `Activation was not confirmed: cycle status is "${refreshedCycle.status || refreshedCycle.cycleStatus}".`
+            : 'Activation was not confirmed because refreshed cycle details did not report an Active status.';
+          setActivationFailure({ cycleId, status: refreshedCycle.status || refreshedCycle.cycleStatus, message });
+          showToast('Cycle activation could not be confirmed.', 'error');
+          return;
+        }
+        setActivationFailure(null);
+        showToast('Appraisal cycle activated.', 'success');
+      } catch (refreshError) {
+        const message = `Activation was submitted, but refreshed cycle or appraisal records could not be loaded: ${getAppraisalErrorMessage(refreshError)}`;
+        setActivationFailure({ cycleId, message });
+        showToast('Activation succeeded, but refreshed data could not be loaded.', 'error');
+      }
+    } catch (requestError) {
+      const message = getAppraisalErrorMessage(requestError);
+      setActivationFailure({
+        cycleId,
+        details: normalizeAppraisalReadiness(getAppraisalActivationDetails(requestError)),
+        status: cycle.status || cycle.cycleStatus || '',
+        message,
+      });
+      showToast(message, 'error');
+    } finally {
+      activationInFlightRef.current = false;
+      setReadinessLoadingCycleId('');
     }
   };
 
@@ -730,11 +787,16 @@ export const AppraisalView = ({ initialTab }) => {
         </button>
       </div>
 
-      {error && (
+      {error && tab !== 'cycles' && (
         <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert">
           <AlertCircle size={18} className="mt-0.5 shrink-0" />
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => load(tab)} className="font-semibold underline">Retry</button>
+        </div>
+      )}
+      {tab === 'cycles' && cycleConfigurationError && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {cycleConfigurationError}
         </div>
       )}
 
@@ -754,6 +816,19 @@ export const AppraisalView = ({ initialTab }) => {
               <p className="mb-2 font-semibold">Backend validation details</p>
               <ActivationValidationDetails details={activationFailure.details} />
             </div>
+          )}
+          {Number(activationFailure.details?.missingReviewerAssignments || 0) + Number(activationFailure.details?.invalidReviewerAssignments || 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setReviewerIssuesFocus(true);
+                const cycle = cycles.find((item) => getId(item) === activationFailure.cycleId);
+                if (cycle) editCycle(cycle);
+              }}
+              className="mt-3 inline-flex rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm font-semibold text-rose-700"
+            >
+              Resolve Reviewer Issues
+            </button>
           )}
           <p className="mt-2 text-xs">
             Resolve each listed reviewer issue, save the cycle configuration, and refresh readiness before trying again.
@@ -810,6 +885,18 @@ export const AppraisalView = ({ initialTab }) => {
             <CycleForm
               form={cycleForm}
               editing={Boolean(editingCycle)}
+              cycleId={getId(editingCycle)}
+              roleCanConfigure={isAdmin || isHr}
+              initialReviewerFilter={reviewerIssuesFocus ? 'missing' : 'all'}
+              onReadinessRefresh={async (cycleId) => {
+                try {
+                  await refreshCycleReadiness(cycleId);
+                  setActivationFailure(null);
+                  setReviewerIssuesFocus(false);
+                } catch (requestError) {
+                  showToast(getAppraisalErrorMessage(requestError), 'error');
+                }
+              }}
               errors={cycleFormErrors}
               setForm={handleCycleFormChange}
               onSubmit={submitCycle}
@@ -826,7 +913,7 @@ export const AppraisalView = ({ initialTab }) => {
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search cycles" aria-label="Search appraisal cycles" className="h-11 min-w-0 flex-1 outline-none text-sm" />
             </div>
             <select value={cycleStatusFilter} onChange={(event) => { setCycleStatusFilter(event.target.value); setPage(1); }} aria-label="Filter cycles by status" className="h-10 rounded-lg border border-slate-300 px-3 text-sm">
-              <option value="">All statuses</option><option>Draft</option><option>Active</option><option>Closed</option><option>Archived</option>
+              <option value="">All statuses</option><option>Draft</option><option>Scheduled</option><option>Active</option><option>Completed</option><option>Closed</option><option>Archived</option>
             </select>
           </div>
           {loading && !loadedTabs.has(tab) ? <Loading /> : (
@@ -846,18 +933,20 @@ export const AppraisalView = ({ initialTab }) => {
               actions={(row) => {
                 const cycleId = getId(row);
                 const isDraft = String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'draft';
+                const isEditableStatus = ['draft', 'scheduled'].includes(String(row.status || row.cycleStatus || '').trim().toLowerCase());
+                const isActivatableStatus = isDraft || String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'scheduled';
                 const canManage = isAdmin || isHr;
                 return (
                   <div className="flex justify-end gap-3">
                     <button type="button" onClick={() => openCycle(row)} className="text-xs font-semibold text-sky-700">View</button>
-                    {canManage && isDraft && cycleId && cycleAllowsAction(row, userRole, 'edit') && (
+                    {canManage && isEditableStatus && cycleId && cycleAllowsAction(row, userRole, 'edit') && (
                       <button type="button" disabled={loading} onClick={() => editCycle(row)} className="text-xs font-semibold text-slate-700 disabled:opacity-50">
                         Edit
                       </button>
                     )}
-                    {canManage && isDraft && cycleId && cycleAllowsAction(row, userRole, 'activate') && (
-                      <button type="button" disabled={loading || cycleReadinessFailed(row, activationFailure)} title={cycleReadinessFailed(row, activationFailure) ? 'Resolve reviewer readiness issues before activation.' : undefined} onClick={() => activateAppraisalCycle(row)} className="text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
-                        Activate
+                    {canManage && isActivatableStatus && cycleId && cycleAllowsAction(row, userRole, 'activate') && (
+                      <button type="button" disabled={loading || readinessLoadingCycleId === cycleId} title="Fetch backend readiness before activation" onClick={() => checkCycleReadiness(row)} className="text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
+                        {readinessLoadingCycleId === cycleId ? 'Checking…' : 'Activate'}
                       </button>
                     )}
                     {canManage && cycleId && cycleAllowsAction(row, userRole, 'close') && (
@@ -977,6 +1066,30 @@ export const AppraisalView = ({ initialTab }) => {
           <Pagination page={page} pagination={pagination} itemsCount={auditRecords.length} onPageChange={setPage} />
         </div>
       )}
+      {activationConfirmation && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/45 p-4" role="presentation">
+          <section className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="activation-confirmation-title">
+            <h2 id="activation-confirmation-title" className="text-lg font-bold text-slate-900">Confirm appraisal activation</h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Activate <span className="font-semibold text-slate-900">{getName(activationConfirmation.cycle, 'this cycle')}</span>?
+            </p>
+            <ActivationValidationDetails details={activationConfirmation.readiness} cycle={activationConfirmation.cycle} />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" disabled={loading} onClick={() => setActivationConfirmation(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loading || readinessLoadingCycleId === getId(activationConfirmation.cycle) || !readinessCanActivate(activationConfirmation.readiness)}
+                onClick={activateAppraisalCycle}
+                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {readinessLoadingCycleId === getId(activationConfirmation.cycle) ? 'Validating…' : 'Activate Cycle'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {selectedCycle && <CycleDrawer cycle={selectedCycle} onClose={() => setSelectedCycle(null)} />}
       {selectedRecord && <RecordDrawer key={getId(selectedRecord)} record={selectedRecord} role={userRole} onClose={() => setSelectedRecord(null)} onAction={submitStage} submitting={loading} />}
     </div>
@@ -1032,13 +1145,325 @@ const Deadline = ({ value }) => {
   return <span className={overdue ? 'font-semibold text-rose-700' : 'text-slate-700'}>{formatDate(value)}{overdue && <span className="ml-1 text-xs">(overdue)</span>}</span>;
 };
 
-const CycleForm = ({ form, errors, setForm, onSubmit, onCancel, submitting, editing }) => (
+const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 'all', onReadinessRefresh }) => {
+  const [eligibleEmployees, setEligibleEmployees] = useState([]);
+  const [reviewers, setReviewers] = useState([]);
+  const [assignments, setAssignments] = useState([]);
+  const [resolvedAssignments, setResolvedAssignments] = useState([]);
+  const [readiness, setReadiness] = useState(null);
+  const [selectedEmployees, setSelectedEmployees] = useState([]);
+  const [selectedAssignmentEmployees, setSelectedAssignmentEmployees] = useState([]);
+  const [bulkReviewerId, setBulkReviewerId] = useState('');
+  const [reviewerFilter, setReviewerFilter] = useState(initialReviewerFilter);
+  const [search, setSearch] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [teamFilter, setTeamFilter] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const loadConfiguration = async () => {
+    setLoading(true);
+    setMessage('');
+    try {
+      const [eligibleResult, reviewerResult, assignmentResult, readinessResult] = await Promise.all([
+        appraisalApi.listEligibleEmployees(cycleId),
+        appraisalApi.listReviewers(cycleId),
+        appraisalApi.getReviewerAssignments(cycleId),
+        appraisalApi.getCycleReadiness(cycleId),
+      ]);
+      const eligible = asArray(eligibleResult);
+      const reviewerItems = asArray(reviewerResult);
+      const assignmentData = unwrapAppraisalResponse(assignmentResult);
+      const savedAssignments = Array.isArray(assignmentData.reviewerAssignments)
+        ? assignmentData.reviewerAssignments
+        : [];
+      const resolved = Array.isArray(assignmentData.assignments)
+        ? assignmentData.assignments
+        : [];
+      setEligibleEmployees(eligible);
+      setReviewers(reviewerItems);
+      setAssignments(savedAssignments);
+      setResolvedAssignments(resolved);
+      setReadiness(normalizeAppraisalReadiness(readinessResult));
+      setSelectedEmployees((assignmentData.eligibleEmployeeIds || eligible.map((employee) =>
+        employee.employeeId || getId(employee))).filter(Boolean).map(String));
+    } catch (requestError) {
+      setMessage(getAppraisalErrorMessage(requestError));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (cycleId) loadConfiguration();
+  }, [cycleId]);
+
+  const employeeId = (employee) => String(employee.employeeId || employee.id || employee._id || '');
+  const assignmentFor = (employee) => {
+    const id = employeeId(employee);
+    return resolvedAssignments.find((item) => String(item.employeeId || getId(item.employee) || '') === id)
+      || assignments.find((item) => String(item.employeeId || '') === id);
+  };
+  const assignmentStatus = (employee) => {
+    const assignment = assignmentFor(employee);
+    const status = String(assignment?.status || assignment?.assignmentStatus || '').toLowerCase();
+    if (status) {
+      if (['valid', 'ready', 'active'].includes(status)) return 'valid';
+      if (['invalid', 'inactive', 'unauthorized', 'cross-company'].includes(status)) return 'invalid';
+      if (['missing', 'unassigned'].includes(status)) return 'missing';
+    }
+    if (!assignment || !assignment.teamLeadId) return 'missing';
+    if (assignment.reviewerStatus === 'invalid' || assignment.isValid === false) return 'invalid';
+    return 'valid';
+  };
+
+  const departments = [...new Set(eligibleEmployees.map((employee) => employee.department).filter(Boolean))];
+  const teams = [...new Set(eligibleEmployees.flatMap((employee) =>
+    [employee.team, employee.teamName].filter(Boolean)))];
+  const filteredEmployees = eligibleEmployees.filter((employee) => {
+    const matchesSearch = `${employee.name || ''} ${employee.employeeCode || ''}`.toLowerCase()
+      .includes(search.trim().toLowerCase());
+    const matchesDepartment = !departmentFilter || String(employee.department || '') === departmentFilter;
+    const matchesTeam = !teamFilter || [employee.team, employee.teamName].some((team) => String(team || '') === teamFilter);
+    return matchesSearch && matchesDepartment && matchesTeam;
+  });
+  const filteredAssignments = filteredEmployees.filter((employee) => {
+    if (reviewerFilter === 'all') return true;
+    return assignmentStatus(employee) === reviewerFilter;
+  });
+
+  const saveEligibility = async () => {
+    if (!selectedEmployees.length) {
+      setFieldErrors({ eligibility: 'Select at least one eligible employee.' });
+      return;
+    }
+    setSaving(true);
+    setFieldErrors({});
+    setMessage('');
+    try {
+      await appraisalApi.updateCycle(cycleId, { eligibleEmployees: selectedEmployees });
+      await loadConfiguration();
+      await onReadinessRefresh?.(cycleId);
+      showToast('Eligible employees saved.', 'success');
+    } catch (requestError) {
+      setFieldErrors(getAppraisalFieldErrors(requestError));
+      setMessage(getAppraisalErrorMessage(requestError));
+      showToast(getAppraisalErrorMessage(requestError), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveBulkAssignments = async () => {
+    if (!bulkReviewerId || selectedAssignmentEmployees.length === 0) {
+      setFieldErrors({ reviewerAssignment: 'Select employees and a valid reviewer.' });
+      return;
+    }
+    if (!reason.trim()) {
+      setFieldErrors({ reason: 'Reason is required for reviewer assignments.' });
+      return;
+    }
+    setSaving(true);
+    setFieldErrors({});
+    setMessage('');
+    try {
+      const selectedSet = new Set(selectedAssignmentEmployees);
+      const retainedAssignments = assignments
+        .filter((assignment) => !selectedSet.has(String(assignment.employeeId || '')))
+        .map((assignment) => ({
+          employeeId: String(assignment.employeeId || ''),
+          teamLeadId: String(assignment.teamLeadId || ''),
+          supportingReviewerIds: Array.isArray(assignment.supportingReviewerIds)
+            ? assignment.supportingReviewerIds.map(String)
+            : [],
+        }))
+        .filter((assignment) => assignment.employeeId && assignment.teamLeadId);
+      const nextAssignments = [
+        ...retainedAssignments,
+        ...selectedAssignmentEmployees.map((employeeIdValue) => ({
+        employeeId: employeeIdValue,
+        teamLeadId: bulkReviewerId,
+        supportingReviewerIds: [],
+        })),
+      ];
+      await appraisalApi.saveReviewerAssignments(cycleId, {
+        reviewerAssignments: nextAssignments,
+        reason: reason.trim(),
+      });
+      await loadConfiguration();
+      await onReadinessRefresh?.(cycleId);
+      showToast('Reviewer assignments saved.', 'success');
+    } catch (requestError) {
+      setFieldErrors(getAppraisalFieldErrors(requestError));
+      setMessage(getAppraisalErrorMessage(requestError));
+      showToast(getAppraisalErrorMessage(requestError), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveIndividualAssignment = async (employeeIdValue, teamLeadId) => {
+    if (!teamLeadId) return;
+    if (!reason.trim()) {
+      setFieldErrors({ reason: 'Reason is required for reviewer assignments.' });
+      return;
+    }
+    setSaving(true);
+    setFieldErrors({});
+    setMessage('');
+    try {
+      await appraisalApi.saveReviewerAssignment(cycleId, employeeIdValue, {
+        teamLeadId,
+        supportingReviewerIds: [],
+        reason: reason.trim(),
+      });
+      await loadConfiguration();
+      await onReadinessRefresh?.(cycleId);
+      showToast('Reviewer assignment saved.', 'success');
+    } catch (requestError) {
+      setFieldErrors(getAppraisalFieldErrors(requestError));
+      setMessage(getAppraisalErrorMessage(requestError));
+      showToast(getAppraisalErrorMessage(requestError), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="mb-4 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4" aria-label="Cycle reviewer and eligible employee configuration">
+      {loading ? (
+        <p className="flex items-center gap-2 text-sm text-slate-600"><Loader2 size={16} className="animate-spin" /> Loading eligible employees and reviewers…</p>
+      ) : (
+        <>
+          {message && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{message}</div>}
+          {Object.keys(fieldErrors).length > 0 && (
+            <div role="alert" className="overflow-x-auto rounded-lg border border-rose-200 bg-white p-3">
+              <p className="mb-2 text-sm font-semibold text-rose-700">Please correct the following</p>
+              <table className="w-full text-left text-xs">
+                <thead><tr><th className="pb-2">Field</th><th className="pb-2">Validation message</th></tr></thead>
+                <tbody>{Object.entries(fieldErrors).map(([field, detail]) => (
+                  <tr key={field} className="border-t border-rose-100"><td className="py-2 pr-3 font-semibold text-slate-700">{field}</td><td className="py-2 text-rose-700">{formatIssueValue(detail)}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          {readiness && (
+            <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-5">
+              <div><p className="text-xs text-slate-500">Eligible</p><p className="font-bold">{readiness.eligibleEmployees ?? '-'}</p></div>
+              <div><p className="text-xs text-slate-500">Valid</p><p className="font-bold">{readiness.validReviewerAssignments ?? '-'}</p></div>
+              <div><p className="text-xs text-slate-500">Missing</p><p className="font-bold text-amber-700">{readiness.missingReviewerAssignments ?? '-'}</p></div>
+              <div><p className="text-xs text-slate-500">Invalid</p><p className="font-bold text-rose-700">{readiness.invalidReviewerAssignments ?? '-'}</p></div>
+              <div><p className="text-xs text-slate-500">Status</p><p className={`font-bold ${readiness.ready ? 'text-emerald-700' : 'text-rose-700'}`}>{readiness.ready ? 'Ready' : 'Not Ready'}</p></div>
+            </div>
+          )}
+
+          <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 md:grid-cols-4">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search employee name or code" className="h-10 rounded-lg border border-slate-300 px-3 text-sm" />
+            <select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} className="h-10 rounded-lg border border-slate-300 px-3 text-sm">
+              <option value="">All departments</option>{departments.map((department) => <option key={department} value={department}>{department}</option>)}
+            </select>
+            <select value={teamFilter} onChange={(event) => setTeamFilter(event.target.value)} className="h-10 rounded-lg border border-slate-300 px-3 text-sm">
+              <option value="">All teams</option>{teams.map((team) => <option key={team} value={team}>{team}</option>)}
+            </select>
+            <button type="button" disabled={saving} onClick={saveEligibility} className="h-10 rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white disabled:opacity-50">
+              Save Eligible ({selectedEmployees.length})
+            </button>
+          </div>
+          {fieldErrors.eligibility && <p className="text-xs text-rose-700">{fieldErrors.eligibility}</p>}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {['all', 'valid', 'missing', 'invalid'].map((filter) => (
+              <button key={filter} type="button" onClick={() => setReviewerFilter(filter)} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${reviewerFilter === filter ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+                {filter === 'all' ? 'All' : filter[0].toUpperCase() + filter.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 lg:grid-cols-[1fr_1fr_1fr]">
+            <select value={bulkReviewerId} onChange={(event) => setBulkReviewerId(event.target.value)} className="h-10 rounded-lg border border-slate-300 px-3 text-sm">
+              <option value="">Select reviewer</option>
+              {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer !== false).map((reviewer) => (
+                <option key={getId(reviewer) || reviewer.reviewerId} value={reviewer.reviewerId || getId(reviewer)}>{reviewer.name || reviewer.fullName || reviewer.email} · {reviewer.role || 'Reviewer'}</option>
+              ))}
+            </select>
+            <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Assignment reason (required)" className="h-10 rounded-lg border border-slate-300 px-3 text-sm" />
+            <button type="button" disabled={saving || !bulkReviewerId || selectedAssignmentEmployees.length === 0} onClick={saveBulkAssignments} className="h-10 rounded-lg bg-emerald-700 px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+              Save Bulk Assignments ({selectedAssignmentEmployees.length})
+            </button>
+          </div>
+          {fieldErrors.reason && <p className="text-xs text-rose-700">{fieldErrors.reason}</p>}
+
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-3"><input type="checkbox" aria-label="Select all eligible employees" checked={filteredEmployees.length > 0 && filteredEmployees.every((employee) => selectedEmployees.includes(employeeId(employee)))} onChange={(event) => setSelectedEmployees((previous) => {
+                    const ids = filteredEmployees.map(employeeId);
+                    return event.target.checked ? [...new Set([...previous, ...ids])] : previous.filter((id) => !ids.includes(id));
+                  })} /></th>
+                  <th className="px-3 py-3">Employee</th><th className="px-3 py-3">Code</th><th className="px-3 py-3">Department</th>
+                  <th className="px-3 py-3">Current reviewer</th><th className="px-3 py-3">Reviewer role</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredAssignments.map((employee) => {
+                  const id = employeeId(employee);
+                  const assignment = assignmentFor(employee);
+                  const reviewerId = String(assignment?.teamLeadId || assignment?.reviewerId || '');
+                  const status = assignmentStatus(employee);
+                  return (
+                    <tr key={id} className="hover:bg-slate-50">
+                      <td className="px-3 py-3">
+                        <input type="checkbox" aria-label={`Select ${employee.name || id}`} checked={selectedEmployees.includes(id)} onChange={(event) => setSelectedEmployees((previous) => event.target.checked ? [...new Set([...previous, id])] : previous.filter((item) => item !== id))} />
+                        <input type="checkbox" aria-label={`Include ${employee.name || id} in bulk reviewer assignment`} className="ml-2" checked={selectedAssignmentEmployees.includes(id)} onChange={(event) => setSelectedAssignmentEmployees((previous) => event.target.checked ? [...new Set([...previous, id])] : previous.filter((item) => item !== id))} />
+                      </td>
+                      <td className="px-3 py-3 font-medium text-slate-800">{employee.name || '-'}</td>
+                      <td className="px-3 py-3">{employee.employeeCode || '-'}</td>
+                      <td className="px-3 py-3">{employee.department || '-'}</td>
+                      <td className="px-3 py-3">{assignment?.reviewerName || assignment?.name || '-'}</td>
+                      <td className="px-3 py-3">{assignment?.reviewerRole || assignment?.role || '-'}</td>
+                      <td className="px-3 py-3"><span className={`rounded-full border px-2 py-1 text-xs font-semibold ${status === 'valid' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : status === 'invalid' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{status === 'valid' ? 'Valid' : status === 'invalid' ? 'Invalid' : 'Missing'}</span></td>
+                      <td className="px-3 py-3">
+                        <select value={reviewerId} onChange={(event) => saveIndividualAssignment(id, event.target.value)} disabled={saving} className="h-9 max-w-[220px] rounded-lg border border-slate-300 px-2 text-xs">
+                          <option value="">Assign/Change reviewer</option>
+                          {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer !== false).map((reviewer) => (
+                            <option key={getId(reviewer) || reviewer.reviewerId} value={reviewer.reviewerId || getId(reviewer)}>{reviewer.name || reviewer.fullName || reviewer.email}</option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredAssignments.length === 0 && (
+                  <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-500">No employees match this filter.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+};
+
+const CycleForm = ({ form, errors, setForm, onSubmit, onCancel, submitting, editing, cycleId, roleCanConfigure, initialReviewerFilter, onReadinessRefresh }) => (
   <form onSubmit={onSubmit} noValidate className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
     <div className="mb-4 flex items-center justify-between"><h2 className="font-bold text-slate-900">{editing ? 'Edit Appraisal Cycle' : 'New Appraisal Cycle'}</h2><button type="button" onClick={onCancel} aria-label="Close cycle form" className="text-slate-400"><X size={19} /></button></div>
     <p className="mb-3 text-xs text-slate-500"><span className="font-bold text-rose-600">*</span> Required. Review deadlines must follow this order: Self-assessment, Team Lead, HR, Admin, Publication. Description is optional.</p>
-    <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      Eligibility selection, reviewer assignment, and scoring-template editing are not exposed by the appraisal API contract available to this frontend. Readiness is checked and displayed when the backend returns it.
-    </p>
+    {cycleId && roleCanConfigure ? (
+      <ReviewerAndEligibilityConfiguration
+        cycleId={cycleId}
+        initialReviewerFilter={initialReviewerFilter}
+        onReadinessRefresh={onReadinessRefresh}
+      />
+    ) : (
+      <p className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+        Save this cycle as a Draft, then use Edit to configure eligible employees and reviewer assignments through the backend APIs.
+      </p>
+    )}
     {Object.keys(errors).length > 0 && (
       <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
         Please correct the highlighted fields before saving.
@@ -1646,7 +2071,7 @@ const ActivationValidationDetails = ({ details, cycle = {} }) => {
   const missingIssues = [...toIssueList(missingAssignments), ...missingFromIssues];
   const invalidIssues = [...toIssueList(invalidAssignments), ...invalidFromIssues];
   const known = details !== undefined && details !== null;
-  const readinessValue = readiness.ready === true ? 'Ready' : readiness.ready === false ? 'Not ready' : 'Not provided by API';
+  const readinessValue = readiness.ready === true ? 'Ready' : readiness.ready === false ? 'Not ready' : 'Unknown';
   const renderIssues = (title, items, action) => items.length > 0 && (
     <div className="mt-3">
       <h4 className="font-semibold">{title} ({items.length})</h4>
@@ -1662,7 +2087,7 @@ const ActivationValidationDetails = ({ details, cycle = {} }) => {
   );
 
   if (!known && employeeCount === undefined) {
-    return <p className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">Eligibility and reviewer readiness are not provided by the API.</p>;
+    return <p className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">Eligibility and reviewer readiness could not be determined.</p>;
   }
 
   return (
@@ -1670,7 +2095,7 @@ const ActivationValidationDetails = ({ details, cycle = {} }) => {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <p className="text-xs text-slate-500">Eligible employees</p>
-          <p className="mt-1 font-semibold text-slate-800">{employeeCount ?? 'Not provided by API'}</p>
+          <p className="mt-1 font-semibold text-slate-800">{employeeCount ?? 'Unknown'}</p>
         </div>
         <div>
           <p className="text-xs text-slate-500">Reviewer readiness</p>

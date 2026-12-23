@@ -52,16 +52,9 @@ The activation error mapper accepts readiness results nested under `data`, `resu
 ## Backend dependencies not verifiable in this repository
 
 The repository contains no appraisal backend source or staging credentials. The frontend API contract currently available here does not define:
+The frontend is now wired to the verified `kevalontechnology/KT-backend` `main` contract for eligibility, reviewer assignment, readiness preview, and activation. Live data integrity and staging role workflows still require authorized backend accounts and credentials.
 
-- eligibility configuration by employee, department, team, or employment type;
-- reviewer assignment and scoring-template authoring for cycle creation;
-- a standalone activation-readiness preview endpoint or guaranteed generated-record counts;
-- secure supporting-evidence file upload/storage endpoints (the self-assessment can retain text references only);
-- increment/promotion approval or rejection as a distinct salary-revision workflow;
-- an appraisal-specific audit endpoint or a guarantee that generic audit filtering supports the submitted `appraisal` entity/module filters;
-- confirmation that role-scoped cycle/record endpoints expose Admin-created drafts to HR and the correct records to TL/Employee accounts.
-
-Cycle details display eligibility/reviewer/scoring/readiness values if the backend returns them, but cycle creation does not invent an unverified payload for those fields. Employee eligibility selection/filtering and cycle-specific reviewer override controls require documented list/save endpoints, request schemas, and server-side authorization rules before they can be safely enabled.
+Supporting-evidence file upload/storage endpoints are not part of the contract; the self-assessment retains text/evidence references only.
 
 The current contract also does not define an authorized draft-cycle deletion endpoint or cycle-level dependent-record deletion semantics. The frontend therefore does not offer unrestricted cycle deletion.
 
