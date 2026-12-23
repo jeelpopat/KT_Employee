@@ -8,7 +8,7 @@ import { LoginView } from './components/auth/LoginView.jsx';
 import { PublicInfoView } from './components/auth/PublicInfoView.jsx';
 import { ForgotPasswordView } from './components/auth/ForgotPasswordView.jsx';
 import { pathToTab } from './utils/navigation.js';
-import { financePermissionModuleForPath, hasPermission } from './utils/permissions.js';
+import { canViewFinanceModule, financePermissionModuleForPath } from './utils/permissions.js';
 import { RefreshFeedback, ToastContainer, showToast } from './components/common/Toast.jsx';
 import { LoadingScreen, PageSkeleton, TopProgressBar } from './components/common/Loader.jsx';
 import { stopScreenCapture } from './services/monitoringService.js';
@@ -211,7 +211,7 @@ const MainLayout = ({ handleSignOut }) => {
   }
   if (
     isFinanceRoute &&
-    !hasPermission(rolePermissions, financePermissionModuleForPath(location.pathname), 'view')
+    !canViewFinanceModule(rolePermissions, financePermissionModuleForPath(location.pathname), userRole)
   ) {
     return (
       <main className="min-h-screen bg-slate-50 p-6">

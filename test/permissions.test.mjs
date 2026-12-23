@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  canViewFinanceModule,
   financePermissionModuleForPath,
   hasPermission,
   maskBankAccountNumber,
@@ -27,6 +28,10 @@ assert.equal(
 );
 assert.equal(hasPermission(['all', '*', 'finance.view'], 'finance.customers'), false);
 assert.equal(hasPermission([], 'finance.customers'), false);
+assert.equal(canViewFinanceModule([], 'finance.overview', 'admin'), true);
+assert.equal(canViewFinanceModule([], 'finance.customers', 'employee'), false);
+assert.equal(canViewFinanceModule(['finance.customers.view'], 'finance.customers', 'hr'), true);
+assert.equal(canViewFinanceModule([], '', 'admin'), false);
 
 assert.equal(financePermissionModuleForPath('/finance'), 'finance.overview');
 assert.equal(financePermissionModuleForPath('/finance/customers'), 'finance.customers');

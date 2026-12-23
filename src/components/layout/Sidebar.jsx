@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
 import { tabToPath } from '../../utils/navigation.js';
-import { financePermissionModuleForPath, hasPermission } from '../../utils/permissions.js';
+import { canViewFinanceModule, financePermissionModuleForPath } from '../../utils/permissions.js';
 import api from '../../api/axios.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 import { getTeamLeadLeaveStatus } from '../../utils/leaveUtils.js';
@@ -928,10 +928,10 @@ export const Sidebar = ({ onSignOut }) => {
       ...section,
       items: section.items.filter((item) => (
         item.path &&
-        hasPermission(
+        canViewFinanceModule(
           rolePermissions,
           financePermissionModuleForPath(item.path),
-          'view'
+          userRole
         )
       )),
     }))

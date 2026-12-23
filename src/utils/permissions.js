@@ -54,6 +54,12 @@ export const hasPermission = (permissions, module, action = 'view') => {
   return permissions.some((permission) => permissionMatches(permission, module, action));
 };
 
+export const canViewFinanceModule = (permissions, module, role) => {
+  if (!module) return false;
+  if (normalizePermissionPart(role) === 'admin') return true;
+  return hasPermission(permissions, module, 'view');
+};
+
 export const financePermissionModuleForPath = (pathname = '') => {
   const segments = String(pathname)
     .split('/')
