@@ -10,6 +10,7 @@ import { useApp } from '../../context/AppContext.jsx';
 import { tabToPath } from '../../utils/navigation.js';
 import { canViewFinanceModule, financePermissionModuleForPath } from '../../utils/permissions.js';
 import api from '../../api/axios.js';
+import { getPendingAttendanceCountForDate } from '../../services/attendanceService.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 import { getTeamLeadLeaveStatus } from '../../utils/leaveUtils.js';
 import { getEmployeeRequestCounts } from '../../utils/employeeRequestCounts.js';
@@ -39,6 +40,13 @@ const extractLeaveList = (responseData) => {
   return candidates.find((candidate) => Array.isArray(candidate) && candidate.length > 0) ||
     candidates.find(Array.isArray) ||
     [];
+};
+
+const getTodayLocalDate = () => {
+  const date = new Date();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
 };
 
 const getAssignedTeamPendingLeaveCount = async (user) => {
@@ -345,16 +353,18 @@ export const Sidebar = ({ onSignOut }) => {
       if (isRefreshing) return;
       isRefreshing = true;
       try {
-        const [responseResult, employeeUsersResult] = await Promise.allSettled([
+        const [responseResult, checkInCountResult, employeeUsersResult] = await Promise.allSettled([
           api.get('/api/leave/sidebar-counts', { ttl: 0 }),
+          getPendingAttendanceCountForDate(getTodayLocalDate()),
           userRole === 'admin' || userRole === 'hr'
             ? api.get('/api/users/all', { ttl: 0 })
             : Promise.resolve(null),
         ]);
         if (responseResult.status !== 'fulfilled') throw responseResult.reason;
+        if (checkInCountResult.status !== 'fulfilled') throw checkInCountResult.reason;
         const response = responseResult.value;
         const counts = response.data?.data;
-        const countKeys = ['checkIn', 'leave', 'deduction'];
+        const countKeys = ['leave', 'deduction'];
         if (!counts || countKeys.some((key) => !Number.isFinite(Number(counts[key])))) {
           throw new TypeError('Sidebar counts response is incomplete.');
         }
@@ -378,7 +388,7 @@ export const Sidebar = ({ onSignOut }) => {
         if (isMounted) {
           setRequestCountState((previous) => ({
             role: userRole,
-            checkIn: Number(counts.checkIn),
+            checkIn: checkInCountResult.value,
             leave: leaveCount,
             employee: employeePendingCount ??
               (previous.role === userRole ? previous.employee : 0),
@@ -403,6 +413,8 @@ export const Sidebar = ({ onSignOut }) => {
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('kt_employee_requests_updated', refreshRequestCounts);
+    window.addEventListener('attendance_updated', refreshRequestCounts);
+    window.addEventListener('attendance_adjusted', refreshRequestCounts);
 
     return () => {
       isMounted = false;
@@ -410,6 +422,8 @@ export const Sidebar = ({ onSignOut }) => {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('kt_employee_requests_updated', refreshRequestCounts);
+      window.removeEventListener('attendance_updated', refreshRequestCounts);
+      window.removeEventListener('attendance_adjusted', refreshRequestCounts);
     };
   }, [isFinancePanel, userRole, user]);
 
@@ -1023,7 +1037,10 @@ export const Sidebar = ({ onSignOut }) => {
                       </span>
                     )}
                     {item.requestCount > 0 && (
-                      <span className="min-w-5 h-5 px-1.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      <span
+                        title={item.tab === 'admin-checkin-requests' ? 'Pending check-in requests for today' : undefined}
+                        className="min-w-5 h-5 px-1.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-semibold flex items-center justify-center shrink-0"
+                      >
                         {item.requestCount}
                       </span>
                     )}

@@ -5,6 +5,7 @@ import {
   breakOut,
   checkIn,
   checkOut,
+  getPendingAttendanceCountForDate,
   getTodayAttendance,
 } from '../src/services/attendanceService.js';
 import { getAttendanceTimelineRecords } from '../src/utils/timelineUtils.js';
@@ -43,5 +44,21 @@ assert.deepEqual(
   [{ date: '2026-12-20' }]
 );
 assert.deepEqual(getAttendanceTimelineRecords({ data: { records: [] } }), []);
+
+let pendingCountRequest;
+api.defaults.adapter = async (config) => {
+  pendingCountRequest = config;
+  return {
+    data: { success: true, pendingCount: 1 },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  };
+};
+assert.equal(await getPendingAttendanceCountForDate('2026-12-24'), 1);
+assert.equal(pendingCountRequest.url, '/api/attendance/pending');
+assert.deepEqual(pendingCountRequest.params, { status: 'all', date: '2026-12-24' });
+await assert.rejects(getPendingAttendanceCountForDate('not-a-date'), /Invalid attendance request date/);
 
 console.log('Web check-in requests require approval; web attendance requests omit GPS data.');

@@ -128,6 +128,20 @@ export const getTodayAttendance = () => api.get(
   '/api/employee-panel/attendance/timeline',
   { params: { filter: 'today' }, skipCache: true }
 );
+export const getPendingAttendanceCountForDate = async (date) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    throw new Error(`Invalid attendance request date: ${date}`);
+  }
+  const response = await api.get('/api/attendance/pending', {
+    params: { status: 'all', date },
+    ttl: 0,
+  });
+  const count = response.data?.pendingCount;
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error('The attendance service returned an invalid pending request count.');
+  }
+  return count;
+};
 export const checkIn = () => api({
   method: 'post',
   url: '/api/attendance/check-in',

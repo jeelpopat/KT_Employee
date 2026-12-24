@@ -1847,7 +1847,9 @@ export default function CheckInRequest() {
               key={item.key}
               type="button"
               onClick={() => handleSummaryStatusChange(item.key)}
-              title={`Click to filter by ${item.label} across all dates`}
+              title={selectedDate
+                ? `${item.label} count is for the selected date. Click to view this status across all dates.`
+                : `${item.label} count is across all dates.`}
               className="relative flex items-center h-[60px] w-full text-left cursor-pointer transition-transform hover:scale-[1.01]"
             >
               {/* Left accent bar */}
@@ -1876,6 +1878,11 @@ export default function CheckInRequest() {
           );
         })}
       </div>
+      <p className="text-[11px] text-slate-500">
+        {selectedDate
+          ? `Status counts are for ${formatDate(selectedDate)}. The sidebar badge shows today's pending requests; click a status card to view all dates.`
+          : "Status counts include all dates. The sidebar badge shows today's pending requests."}
+      </p>
 
       {/* =====================================================
           3. MAIN DATA CONTAINER (Matches Performance & AttendanceLogs)
