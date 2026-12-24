@@ -6,6 +6,7 @@ import {
   getSelfAssessmentRecordId,
   getSelfAssessmentFormValues,
   isEditableSelfAssessment,
+  normalizeCriteriaRatings,
 } from '../src/utils/appraisalSelfAssessment.js';
 
 const record = {
@@ -16,6 +17,10 @@ const record = {
 };
 const requiredCriteria = ['Work Quality', 'Teamwork'];
 const criteriaRatings = { 'Work Quality': 4, Teamwork: 3 };
+const criteria = [
+  { key: 'work_quality', name: 'Work Quality' },
+  { key: 'teamwork', name: 'Teamwork' },
+];
 
 const detailRecordWithoutId = {
   status: 'Returned',
@@ -39,6 +44,13 @@ assert.equal(savedFormValues.fields.futureGoals, 'Mentor a teammate');
 assert.equal(savedFormValues.fields.supportingEvidence, '');
 assert.equal(savedFormValues.fields.completedTasks, '');
 assert.deepEqual(savedFormValues.criteriaRatings, { 'Work Quality': 5 });
+assert.deepEqual(normalizeCriteriaRatings([
+  { key: 'work_quality', rating: 5 },
+  { key: 'teamwork', rating: 4 },
+], criteria), { 'Work Quality': 5, Teamwork: 4 });
+assert.equal(getSelfAssessmentFormValues({
+  selfAssessment: { evidenceReferences: ['Evidence note'] },
+}).fields.supportingEvidence, 'Evidence note');
 assert.equal(
   getSelfAssessmentFormValues({ achievements: 'Saved at record level' }).fields.achievements,
   'Saved at record level'
@@ -114,7 +126,8 @@ const submission = buildSelfAssessmentPayload({
   recordId: record.id,
   record,
   draft: false,
-  fields: { achievements: 'Delivered project' },
+  fields: { achievements: 'Delivered project', supportingEvidence: 'Project notes' },
+  criteria,
   criteriaRatings,
   requiredCriteria,
 });
@@ -125,7 +138,12 @@ const savedBody = typeof saveRequest.data === 'string'
 assert.equal(saveRequest.url, '/api/appraisals/records/appraisal-123/self-assessment');
 assert.equal(savedBody.version, 7);
 assert.equal(savedBody.draft, false);
-assert.deepEqual(savedBody.criteriaRatings, criteriaRatings);
+assert.deepEqual(savedBody.criteriaRatings, [
+  { key: 'work_quality', rating: 4 },
+  { key: 'teamwork', rating: 3 },
+]);
+assert.deepEqual(savedBody.evidenceReferences, ['Project notes']);
+assert.equal('supportingEvidence' in savedBody, false);
 
 const selectedRecordId = getSelfAssessmentRecordId(detailRecordWithoutId, record.id);
 const payloadFromDetailWithoutId = buildSelfAssessmentPayload({
@@ -145,8 +163,10 @@ const draft = buildSelfAssessmentPayload({
   draft: true,
   fields: {},
   criteriaRatings: {},
+  criteria,
   requiredCriteria,
 });
 assert.equal(draft.draft, true);
+assert.deepEqual(draft.criteriaRatings, []);
 
 console.log('Appraisal self-assessment ID, editability, version, ratings, and save contract pass.');

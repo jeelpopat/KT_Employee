@@ -10,9 +10,25 @@ const SELF_ASSESSMENT_FIELDS = [
   'improvements',
   'challenges',
   'futureGoals',
-  'supportingEvidence',
   'comments',
 ];
+
+export const normalizeCriteriaRatings = (ratings, criteria = []) => {
+  if (!Array.isArray(ratings)) return ratings && typeof ratings === 'object' ? ratings : {};
+  return Object.fromEntries(ratings.map((item) => {
+    const criterion = criteria.find((candidate) =>
+      candidate.key === item.key || candidate.name === item.key
+    );
+    return [criterion?.name || item.key, item.rating];
+  }));
+};
+
+const serializeCriteriaRatings = (ratings, criteria) => criteria
+  .filter((criterion) => ratings?.[criterion.name] !== undefined && ratings?.[criterion.name] !== '')
+  .map((criterion) => ({
+    key: criterion.key || criterion.name,
+    rating: Number(ratings[criterion.name]),
+  }));
 
 export const isEditableSelfAssessment = (record) => {
   const status = normalize(record?.status);
@@ -23,7 +39,7 @@ export const isEditableSelfAssessment = (record) => {
 export const getSelfAssessmentRecordId = (record, selectedRecordId) =>
   String(selectedRecordId || record?.id || record?._id || '').trim();
 
-export const getSelfAssessmentFormValues = (record) => {
+export const getSelfAssessmentFormValues = (record, criteria = []) => {
   const assessment = record?.selfAssessment && typeof record.selfAssessment === 'object'
     ? record.selfAssessment
     : record?.selfAssessmentData && typeof record.selfAssessmentData === 'object'
@@ -35,15 +51,21 @@ export const getSelfAssessmentFormValues = (record) => {
   const ratings = assessment?.criteriaRatings
     || record?.criteriaRatings
     || {};
+  const evidenceReferences = assessment?.evidenceReferences || [];
 
   return {
-    fields: Object.fromEntries(
-      SELF_ASSESSMENT_FIELDS.map((field) => [
-        field,
-        fields?.[field] == null ? '' : String(fields[field]),
-      ])
-    ),
-    criteriaRatings: ratings,
+    fields: {
+      ...Object.fromEntries(
+        SELF_ASSESSMENT_FIELDS.map((field) => [
+          field,
+          fields?.[field] == null ? '' : String(fields[field]),
+        ])
+      ),
+      supportingEvidence: fields?.supportingEvidence == null
+        ? Array.isArray(evidenceReferences) ? evidenceReferences.join('\n') : ''
+        : String(fields.supportingEvidence),
+    },
+    criteriaRatings: normalizeCriteriaRatings(ratings, criteria),
   };
 };
 
@@ -53,6 +75,7 @@ export const buildSelfAssessmentPayload = ({
   draft,
   fields,
   criteriaRatings,
+  criteria = [],
   requiredCriteria,
   ratingRange = { min: 1, max: 5 },
 }) => {
@@ -75,9 +98,18 @@ export const buildSelfAssessmentPayload = ({
     throw new Error(`Ratings must be between ${ratingRange.min} and ${ratingRange.max}.`);
   }
 
+  const ratingCriteria = criteria.length
+    ? criteria
+    : requiredCriteria.map((name) => ({ name, key: name }));
+  const { supportingEvidence = '', ...assessmentFields } = fields;
+  const evidenceReferences = supportingEvidence
+    .split(/\r?\n/)
+    .map((reference) => reference.trim())
+    .filter(Boolean);
   return {
-    ...fields,
-    criteriaRatings,
+    ...assessmentFields,
+    evidenceReferences,
+    criteriaRatings: serializeCriteriaRatings(criteriaRatings, ratingCriteria),
     version: record.version,
     draft: Boolean(draft),
   };

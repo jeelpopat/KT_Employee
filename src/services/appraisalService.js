@@ -21,6 +21,7 @@ const formatErrorValue = (value) => {
   const message = value.message ?? value.msg ?? value.reason ?? value.error ?? value.detail ?? value.description;
   if (message !== undefined) return formatErrorValue(message);
   return [...new Set(Object.entries(value)
+    .filter(([field]) => !/id$/i.test(field))
     .map(([field, detail]) => `${field.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ')}: ${formatErrorValue(detail)}`)
     .filter((entry) => !entry.endsWith(': '))
   )].join('; ');
@@ -100,6 +101,18 @@ export const buildAppraisalCyclePayload = (form) => {
   return payload;
 };
 
+export const buildAppraisalReviewPayload = ({ fields, ratings, criteria, version }) => ({
+  strengths: fields.strengths,
+  improvementAreas: fields.improvementAreas,
+  comments: fields.comments,
+  recommendations: fields.recommendations ?? fields.recommendation ?? '',
+  criteriaRatings: criteria.map((criterion) => ({
+    key: criterion.key || criterion.name,
+    rating: Number(ratings[criterion.name]),
+  })),
+  version,
+});
+
 export const getAppraisalFieldErrors = (error) => {
   const validationDetails = error?.response?.data?.errors
     || error?.response?.data?.validationErrors
@@ -134,17 +147,24 @@ export const getAppraisalFieldErrors = (error) => {
 export const getAppraisalErrorMessage = (error) => {
   const status = error?.response?.status;
   const responseData = error?.response?.data;
+  const activationDetails = getAppraisalActivationDetails({ response: { data: responseData } });
   const validationDetails = responseData?.errors || responseData?.details || responseData?.validationErrors;
   const detailMessage = Object.entries(getAppraisalFieldErrors(error))
     .map(([field, message]) => `${field}: ${message}`)
     .join('; ')
     || (Array.isArray(validationDetails) ? validationDetails.filter((item) => typeof item === 'string').join('; ') : '');
-  if (!error?.response) return 'Backend unavailable or network/CORS failure. Check the API URL and server connectivity.';
+  if (!error?.response) {
+    if (error?.isAxiosError) return 'Backend unavailable or network/CORS failure. Check the API URL and server connectivity.';
+    return formatErrorValue(error?.message) || 'Could not complete the appraisal request.';
+  }
   if (status === 401) return 'Session expired or authentication is invalid.';
   if (status === 403) return 'You do not have permission to perform this appraisal action.';
   if (status === 404) return 'The requested appraisal resource was not found.';
   if (status === 409) return formatErrorValue(error?.response?.data?.message) || 'This record changed in another session. The latest version was refreshed; review your changes before retrying.';
   if (status === 422 || status === 400) {
+    if (activationDetails?.ready === false) {
+      return 'Reviewer assignments are missing or invalid. Review the activation readiness issues and correct them before retrying.';
+    }
     return detailMessage || formatErrorValue(responseData?.message) || 'The submitted appraisal data failed backend validation.';
   }
   if (status >= 500) return 'The appraisal service is currently unavailable. Please try again later.';
@@ -270,46 +290,56 @@ export const appraisalApi = {
     const response = await api.post(`/api/appraisals/cycles/${encodeSegment(id)}/activate`);
     const result = unwrapAppraisalResponse(response);
     const readiness = getAppraisalActivationDetails({ response: { data: response?.data } });
+    const failedRecords = Number(result?.failedRecords);
     if (
       response?.data?.success === false
       || result?.success === false
       || result?.activated === false
       || readiness?.ready === false
+      || (Number.isFinite(failedRecords) && failedRecords > 0)
     ) {
       const error = new Error(
         formatErrorValue(response?.data?.message)
         || formatErrorValue(result?.message)
+        || (Number.isFinite(failedRecords) && failedRecords > 0
+          ? `Activation failed to generate ${failedRecords} appraisal record${failedRecords === 1 ? '' : 's'}.`
+          : '')
         || 'The server did not confirm appraisal cycle activation.'
       );
       error.response = { ...response, data: response.data };
       throw error;
     }
+    if (response?.data?.success !== true && result?.success !== true && result?.activated !== true) {
+      const error = new Error('The server did not confirm appraisal cycle activation.');
+      error.response = { ...response, data: response.data };
+      throw error;
+    }
     return response;
   },
-  closeCycle: (id) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/close`),
-  archiveCycle: (id) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/archive`),
+  closeCycle: (id, payload) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/close`, payload),
+  archiveCycle: (id, payload) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/archive`, payload),
   cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/cancel`, payload),
   listRecords: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/records', { params, ttl: 0, ...config })),
-  getRecord: async (id, config = {}) => ok(await api.get(`/api/appraisals/records/${id}`, { ttl: 0, ...config })),
+  getRecord: async (id, config = {}) => ok(await api.get(
+    `/api/appraisals/records/${encodeSegment(id)}`,
+    { ttl: 0, ...config },
+  )),
   saveSelfAssessment: (id, payload) => {
     if (!String(id || '').trim()) {
       throw new Error('Cannot save self-assessment: appraisal record ID is missing.');
     }
     return api.post(`/api/appraisals/records/${encodeURIComponent(id)}/self-assessment`, payload);
   },
-  teamLeadReview: (id, payload) => api.post(`/api/appraisals/records/${id}/team-lead-review`, payload),
-  hrReview: (id, payload) => api.post(`/api/appraisals/records/${id}/hr-review`, payload),
-  adminDecision: (id, payload) => api.post(`/api/appraisals/records/${id}/admin-decision`, payload),
-  publish: (id) => api.post(`/api/appraisals/records/${id}/publish`),
-  acknowledge: (id, payload = {}) => api.post(`/api/appraisals/records/${id}/acknowledge`, payload),
+  teamLeadReview: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/team-lead-review`, payload),
+  hrReview: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/hr-review`, payload),
+  adminDecision: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/admin-decision`, payload),
+  returnForCorrection: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/return-for-correction`, payload),
+  publish: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/publish`, payload),
+  acknowledge: (id, payload) => api.post(`/api/appraisals/records/${encodeSegment(id)}/acknowledge`, payload),
   history: async (employeeId, params = {}, config = {}) => ok(await api.get(`/api/appraisals/history/${encodeURIComponent(employeeId)}`, { params, ttl: 0, ...config })),
   reports: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/reports', { params, ttl: 0, ...config })),
-  audit: async (params = {}, config = {}) => {
-    try {
-      return ok(await api.get('/api/audit-logs', { params, skipCache: true, ...config }));
-    } catch (error) {
-      if (error?.response?.status !== 404) throw error;
-      return ok(await api.get('/api/audit-log', { params, skipCache: true, ...config }));
-    }
-  },
+  audit: async (params = {}, config = {}) => ok(await api.get(
+    '/api/appraisals/audit',
+    { params, skipCache: true, ...config },
+  )),
 };

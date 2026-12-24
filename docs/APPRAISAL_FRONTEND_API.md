@@ -12,52 +12,61 @@ Date-only cycle form values are converted to UTC ISO timestamps. Frontend deadli
 | `hrDeadline` | `hrReviewDeadline` |
 | `adminDeadline` | `adminApprovalDeadline` |
 
-Review and self-assessment submissions include the record `version` to allow the backend to reject stale writes. A `409` causes the UI to refresh the selected record while preserving unsent form state.
+Self-assessment ratings are sent as `{ key, rating }` entries using backend criterion keys; text evidence is mapped to `evidenceReferences`. Review ratings use the same array shape, and the HR recommendation field maps to `recommendations`. Review submission has no draft mode in the backend schema, so the UI only offers the supported submit action. All workflow mutations include the current integer `version`; a `409` causes the UI to refresh the selected record while preserving unsent form state.
 
-## Endpoints used
+## Authoritative backend contract
+
+The authoritative API is the public `kevalontechnology/KT-backend` `main` branch, specifically `APPRAISAL_API_CONTRACT.md`, `routes/appraisalRoutes.js`, and `validators/appraisal.validators.js`. The backend exposes Admin and company-authorized HR cycle configuration, preflight, reviewer assignment, and activation routes; the UI does not create reviewer endpoints or select arbitrary reviewers.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/appraisals/dashboard` | Role-scoped metrics and recent activity |
-| GET | `/api/appraisals/cycles` | Cycle list, search and pagination |
-| GET | `/api/appraisals/cycles/:id` | Cycle detail |
-| POST / PATCH | `/api/appraisals/cycles` / `/api/appraisals/cycles/:id` | Create or edit draft cycle |
-| POST | `/api/appraisals/cycles/:id/activate` | Activate a cycle |
+| GET | `/api/appraisals/dashboard` | Role-scoped counts and recent activity |
+| GET | `/api/appraisals/cycles` and `/cycles/:id` | Authorized cycle list and detail |
+| POST / PATCH | `/api/appraisals/cycles` / `/cycles/:id` | Create or edit a cycle |
+| GET | `/api/appraisals/cycles/:id/eligible-employees` | Cycle-eligible employee list |
+| GET | `/api/appraisals/cycles/:id/reviewers` | Active, same-company authorized reviewers |
+| GET | `/api/appraisals/cycles/:id/reviewer-assignments` | Saved and resolved reviewer assignments |
+| PUT | `/api/appraisals/cycles/:id/reviewer-assignments` | Validate/replace cycle overrides in bulk |
+| PUT | `/api/appraisals/cycles/:id/reviewer-assignments/:employeeId` | Validate/save one reviewer override |
+| GET | `/api/appraisals/cycles/:cycleId/activation-readiness` | Read-only eligibility and reviewer preflight |
+| POST | `/api/appraisals/cycles/:id/activate` | Activate and transactionally generate records |
 | POST | `/api/appraisals/cycles/:id/close` or `/archive` | Close or archive a cycle |
-| GET | `/api/appraisals/records` | Role-scoped appraisals and review queues |
-| GET | `/api/appraisals/records/:id` | Full record and workflow detail |
-| POST | `/api/appraisals/records/:id/self-assessment` | Save or submit self-assessment |
-| POST | `/api/appraisals/records/:id/team-lead-review` | Save or submit TL review |
-| POST | `/api/appraisals/records/:id/hr-review` | Save or submit HR review |
-| POST | `/api/appraisals/records/:id/admin-decision` | Final appraisal decision |
-| POST | `/api/appraisals/records/:id/publish` | Publish an approved result |
-| POST | `/api/appraisals/records/:id/acknowledge` | Employee acknowledgment |
-| GET | `/api/appraisals/history/:employeeId` | Employee history when an employee ID is available |
-| GET | `/api/appraisals/reports` | Report aggregates |
-| GET | `/api/audit-logs` (fallback `/api/audit-log`) | Read-only audit records |
+| GET | `/api/appraisals/records` and `/records/:id` | Role-scoped queue and authorized record detail |
+| POST | `/api/appraisals/records/:id/self-assessment` | Save or submit employee self-assessment |
+| POST | `/api/appraisals/records/:id/team-lead-review` | Assigned Team Lead review |
+| POST | `/api/appraisals/records/:id/hr-review` | HR review |
+| POST | `/api/appraisals/records/:id/admin-decision` | Admin final decision |
+| POST | `/api/appraisals/records/:id/return-for-correction` | Return from the current review stage |
+| POST | `/api/appraisals/records/:id/publish` or `/acknowledge` | Publish or acknowledge a result |
+| GET | `/api/appraisals/history/:employeeId` | Authorized employee history |
+| GET | `/api/appraisals/reports` | Authorized report aggregates |
+| GET | `/api/appraisals/audit` | Company-scoped appraisal audit history |
 
-The generic audit request supplies company, appraisal entity/module, search, actor, action, date, and pagination filters. The server must enforce company and role authorization; frontend filtering is not an authorization boundary.
+Audit filters supported by the backend are `entityId`, `actorId`, `action`, `from`, and `to`, plus pagination. Company and role scope come from the authenticated backend request; the client must not require or inject a company ID as an authorization boundary.
+
+Reviewer assignment IDs are strict references: `employeeId` is an Employee ID and `teamLeadId` is an active, authorized Team Lead User ID. Bulk requests must include a reason and preserve unaffected saved overrides. The reviewer list marks valid primary reviewers with `canBePrimaryReviewer: true`.
+
+Workflow writes follow the strict backend validators: review requests include `criteriaRatings: [{ key, rating }]` and `version`; admin decisions use `Approved`, `Returned`, or `Rejected` plus a required reason and version; returns use `/return-for-correction` with reason and version; publish requires `{ version }`; acknowledge requires `{ acknowledged: true, version }`. Cycle close and archive require a reason. The UI collects these required values and does not send review drafts because no review-draft contract is exposed.
 
 ## Data visibility and synchronization
 
 - Employee self/history views filter records against the signed-in user identity and only expose published scores. Reviewer details and salary recommendations are not rendered in employee views.
-- Other roles are restricted to role-appropriate sections. Record actions honor `allowedActions` when supplied and otherwise use stage/role checks; all mutations still require server-side authorization.
+- HR cycle visibility is limited to the backend-authorized company scope; a successful empty result is not evidence that the user should see global/Admin cycles. Record actions honor `allowedActions` when supplied and otherwise use stage/role checks; all mutations still require server-side authorization.
 - The UI refreshes the active section on focus/reconnect and every 60 seconds. No appraisal-specific Socket.IO event was present in the inspected web client; therefore periodic refresh is the cross-platform fallback. Flutter and Web must use the same backend records and workflow endpoints.
 
-Activation treats an explicit unsuccessful response or `ready: false` readiness result as a failure even when returned with HTTP 200. Before activation, the UI refreshes cycle details and presents the eligible employee/reviewer readiness counts for confirmation. A failed readiness result blocks activation and renders employee-specific missing/invalid reviewer details when returned by the backend. The cycle status is refreshed after success and failure; success is reported only after refreshed cycle details confirm an Active status. Generated-record counts are shown only when explicitly returned.
+Activation treats an explicit unsuccessful response, `ready: false`, nonzero `failedRecords`, or a generated-record count different from the eligible employee count as failure. Before activation the UI refreshes backend readiness, displays all four counts plus status and employee-specific issue/action rows, and disables activation when readiness is false. Activation does not automatically retry a timed-out mutation; it reconciles cycle status and generated records with read-only requests. Success is shown only when the backend reports zero failed records, the generated total equals the eligible employee count, and refreshed cycle details confirm Active status. The backend contract commits record generation, notifications, cycle status, and activation audit event together; a readiness rejection leaves the cycle Draft/Scheduled and creates no records or activation event.
 
-The activation error mapper accepts readiness results nested under `data`, `result`, or `payload`, including `activationReadiness`, `readiness`, or direct count/issue objects. It displays structured validation messages rather than stringifying objects. Employee detail arrays should include an employee name or identifier plus a reason to enable actionable issue rows.
+Structured error rendering recognizes `REVIEWER_ASSIGNMENT_MISSING`, `REVIEWER_ROLE_INVALID`, and `REVIEWER_INACTIVE` without exposing MongoDB IDs. Appraisal notifications use the existing authenticated notification feeds and are routed to the recipient's role-appropriate appraisal queue; record IDs in notification metadata open the authorized record detail route. Record access remains backend-authorized.
 - Logout already clears the shared Axios cache. Appraisal component state is discarded when the active user or role changes.
 
-## Backend dependencies not verifiable in this repository
+## Integration-test limits
 
-The repository contains no appraisal backend source or staging credentials. The frontend API contract currently available here does not define:
-The frontend is now wired to the verified `kevalontechnology/KT-backend` `main` contract for eligibility, reviewer assignment, readiness preview, and activation. Live data integrity and staging role workflows still require authorized backend accounts and credentials.
+The backend source and contract define all reviewer-management endpoints used above. No production/staging credentials or live database access are available in this frontend workspace, so Admin/HR/TL/Employee end-to-end execution, notification recipient delivery, production counts, and live report/audit contents still require authorized staging accounts. A failed activation is not expected to create an activation audit event; cycle-creation history must be checked through the corrected `/api/appraisals/audit` route.
 
 Supporting-evidence file upload/storage endpoints are not part of the contract; the self-assessment retains text/evidence references only.
 
-The current contract also does not define an authorized draft-cycle deletion endpoint or cycle-level dependent-record deletion semantics. The frontend therefore does not offer unrestricted cycle deletion.
+The API contract does define only soft cancellation of an unused Draft cycle; the frontend does not offer unrestricted cycle deletion.
 
 ## Validation performed
 
-`npm run build`, `node test/appraisal-cycle-validation.test.mjs`, and `node test/appraisal-self-assessment.test.mjs` cover the frontend build, cycle date/error mapping, nested list mapping, and self-assessment record/version/rating validation. No Admin/HR/TL/Employee staging accounts or backend are included in this repository, so live role workflows, cross-platform updates, publication, acknowledgment, audit records, and unrelated-module regression testing cannot be certified from these checks.
+`npm run build`, `npm test`, `node test/appraisal-cycle-validation.test.mjs`, `node test/appraisal-self-assessment.test.mjs`, and `node test/announcement-notification.test.mjs` cover the frontend build, cycle date/error mapping, activation/reviewer/audit API mappings, notification destinations, and self-assessment record/version/rating validation. No Admin/HR/TL/Employee staging accounts or backend are included in this repository, so live role workflows, cross-platform updates, publication, acknowledgment, audit records, and unrelated-module regression testing cannot be certified from these checks.

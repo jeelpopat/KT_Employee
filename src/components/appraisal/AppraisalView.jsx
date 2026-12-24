@@ -1,18 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   AlertCircle, BarChart3, CalendarDays, ClipboardCheck, Download,
   Clock3, FileCheck2, History, Loader2, Plus, RefreshCw, Search, Send,
   ShieldCheck, Users, X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.jsx';
-import { appraisalApi, getAppraisalActivationDetails, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection, normalizeAppraisalReadiness, unwrapAppraisalResponse } from '../../services/appraisalService.js';
-import { getUserCompanyId } from '../../utils/auth.js';
+import { appraisalApi, buildAppraisalReviewPayload, getAppraisalActivationDetails, getAppraisalErrorMessage, getAppraisalFieldErrors, normalizeAppraisalCollection, normalizeAppraisalReadiness, unwrapAppraisalResponse } from '../../services/appraisalService.js';
 import { APPRAISAL_CYCLE_FIELDS, validateAppraisalCycle } from '../../utils/appraisalCycleValidation.js';
 import {
   buildSelfAssessmentPayload,
   getSelfAssessmentRecordId,
   getSelfAssessmentFormValues,
   isEditableSelfAssessment,
+  normalizeCriteriaRatings,
 } from '../../utils/appraisalSelfAssessment.js';
 import { showToast } from '../common/Toast.jsx';
 
@@ -32,6 +33,9 @@ const getName = (value, fallback = '-') => {
 };
 
 const getId = (value) => value?.id || value?._id || '';
+const getReferenceId = (value) => typeof value === 'object' && value !== null
+  ? getId(value)
+  : String(value || '');
 const getUserIds = (user) => new Set([
   user?._id, user?.id, user?.userId, user?.employeeId, user?.employeeID,
   user?.employee?._id, user?.employee?.id, user?.employee?.userId,
@@ -53,17 +57,6 @@ const countValue = (...values) => {
   return Number.isFinite(count) ? count : 0;
 };
 const getCycleReadiness = (cycle) => normalizeAppraisalReadiness(cycle);
-const cycleReadinessFailed = (cycle, activationFailure) =>
-  getCycleReadiness(cycle)?.ready === false
-  || (activationFailure?.cycleId === getId(cycle) && activationFailure.details?.ready === false);
-const getEligibleEmployeeCount = (cycle) => {
-  const readiness = getCycleReadiness(cycle);
-  return [
-    readiness?.eligibleEmployees, readiness?.eligibleEmployeeCount, readiness?.eligibleEmployeesCount,
-    cycle?.eligibleEmployees, cycle?.eligibleEmployeeCount, cycle?.eligibleEmployeesCount,
-    cycle?.eligibility?.count,
-  ].find((value) => value !== undefined && value !== null && value !== '');
-};
 const readinessCanActivate = (readiness) => {
   if (readiness?.ready !== true || readiness.errors?.length) return false;
   const counts = [
@@ -111,6 +104,7 @@ const formatTimestamp = (value) => {
 
 export const AppraisalView = ({ initialTab }) => {
   const { userRole, user } = useApp();
+  const { search: locationSearch } = useLocation();
   const [tab] = useState(initialTab || 'dashboard');
   const [loading, setLoading] = useState(false);
   const [loadedTabs, setLoadedTabs] = useState(() => new Set());
@@ -137,9 +131,11 @@ export const AppraisalView = ({ initialTab }) => {
   const [activationFailure, setActivationFailure] = useState(null);
   const [cycleReadinessById, setCycleReadinessById] = useState({});
   const [readinessLoadingCycleId, setReadinessLoadingCycleId] = useState('');
+  const [activatingCycleId, setActivatingCycleId] = useState('');
   const [activationConfirmation, setActivationConfirmation] = useState(null);
   const [reviewerIssuesFocus, setReviewerIssuesFocus] = useState(false);
   const [cycleConfigurationError, setCycleConfigurationError] = useState('');
+  const [cycleLoadError, setCycleLoadError] = useState('');
   const [editingCycle, setEditingCycle] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [cycleForm, setCycleForm] = useState({
@@ -150,8 +146,8 @@ export const AppraisalView = ({ initialTab }) => {
   const [selectedCycle, setSelectedCycle] = useState(null);
   const requestRef = useRef({ controller: null, id: 0 });
   const activationInFlightRef = useRef(false);
-  const companyId = getUserCompanyId(user);
   const userIdentity = user?._id || user?.id || user?.userId || user?.employeeId || '';
+  const notificationRecordId = new URLSearchParams(locationSearch).get('recordId') || '';
 
   const isAdmin = userRole === 'admin';
   const isHr = userRole === 'hr';
@@ -174,6 +170,7 @@ export const AppraisalView = ({ initialTab }) => {
     requestRef.current = { controller, id: requestId };
     setLoading(true);
     setError('');
+    if (target === 'cycles') setCycleLoadError('');
     const roleTabs = {
       admin: ['dashboard', 'cycles', 'records', 'final', 'increments', 'history', 'reports', 'audit'],
       hr: ['dashboard', 'cycles', 'records', 'hr-review', 'increments', 'history', 'reports', 'audit'],
@@ -182,7 +179,9 @@ export const AppraisalView = ({ initialTab }) => {
     };
     if (!roleTabs[userRole]?.includes(target)) {
       setLoading(false);
-      setError('You do not have access to this appraisal section.');
+      const message = 'You do not have access to this appraisal section.';
+      if (target === 'cycles') setCycleLoadError('Your authenticated role is not permitted to view appraisal cycles.');
+      else setError(message);
       setLoadedTabs((previous) => new Set(previous).add(target));
       return;
     }
@@ -276,14 +275,12 @@ export const AppraisalView = ({ initialTab }) => {
         setReports(result);
       }
       if (target === 'audit') {
-        if (!companyId) throw new Error('Your account is missing a company ID required to load authorized audit history.');
         const result = await appraisalApi.audit({
-          page, limit: 20, companyId: companyId || undefined, module: 'appraisal',
-          entityType: 'appraisal', search: debouncedSearch || undefined,
+          page, limit: 20,
           actorId: auditFilters.actor || undefined,
-          actionType: auditFilters.action || undefined,
-          startDate: auditFilters.from ? `${auditFilters.from}T00:00:00.000Z` : undefined,
-          endDate: auditFilters.to ? `${auditFilters.to}T23:59:59.999Z` : undefined,
+          action: auditFilters.action || undefined,
+          from: auditFilters.from ? `${auditFilters.from}T00:00:00.000Z` : undefined,
+          to: auditFilters.to ? `${auditFilters.to}T23:59:59.999Z` : undefined,
         }, { signal });
         if (requestRef.current.id !== requestId) return;
         setAuditRecords(asArray(result));
@@ -292,7 +289,14 @@ export const AppraisalView = ({ initialTab }) => {
     } catch (requestError) {
       if (requestError?.name === 'AbortError' || requestError?.code === 'ERR_CANCELED') return;
       if (requestRef.current.id !== requestId) return;
-      setError(getAppraisalErrorMessage(requestError));
+      const message = getAppraisalErrorMessage(requestError);
+      if (target === 'cycles') {
+        setCycleLoadError(requestError?.response?.status === 403
+          ? 'Your account is not authorized to view appraisal cycles in this scope. Ask an administrator to verify your cycle access.'
+          : message);
+      } else {
+        setError(message);
+      }
     } finally {
       if (requestRef.current.id === requestId) {
         setLoading(false);
@@ -459,8 +463,10 @@ export const AppraisalView = ({ initialTab }) => {
     const cycleId = getId(cycle);
     if (!cycleId) return;
     activationInFlightRef.current = true;
+    setActivatingCycleId(cycleId);
     setReadinessLoadingCycleId(cycleId);
     setActivationFailure(null);
+    let reconciliationMessage = '';
     try {
       const { readiness } = await refreshCycleReadiness(cycleId);
       if (!readinessCanActivate(readiness)) {
@@ -482,70 +488,120 @@ export const AppraisalView = ({ initialTab }) => {
 
       setActivationConfirmation(null);
       let activationResponse;
-      const activated = await runAction('Appraisal cycle activated.', async () => {
+      try {
         activationResponse = await appraisalApi.activateCycle(cycleId);
-      }, {
-        suppressSuccessToast: true,
-        onError: (requestError) => {
-          setActivationFailure({
-            cycleId,
-            details: normalizeAppraisalReadiness(getAppraisalActivationDetails(requestError)),
-            message: getAppraisalErrorMessage(requestError),
-          });
-        },
-      });
-      if (!activated) {
-        try {
-          const refreshedCycle = await appraisalApi.getCycle(cycleId);
-          setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
-          setSelectedCycle((previous) => getId(previous) === cycleId ? refreshedCycle : previous);
-          const status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
-          setActivationFailure((previous) => previous?.cycleId === cycleId
-            ? { ...previous, status: String(status) }
-            : previous);
-        } catch {
-          // The activation error has already been reported; keep its structured panel.
+      } catch (activationError) {
+        if (!activationError?.response) {
+          try {
+            const refreshedCycle = await appraisalApi.getCycle(cycleId);
+            const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '')
+              .toLowerCase().replace(/[\s-]+/g, '_');
+            if (['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
+              const recordResult = await appraisalApi.listRecords({ cycleId, page: 1, limit: 100 });
+              const collection = normalizeAppraisalCollection(recordResult);
+              const recordCount = Number(
+                collection.pagination.total ?? collection.pagination.totalCount ?? collection.items.length
+              );
+              if (Number.isFinite(recordCount) && recordCount === readiness.eligibleEmployees) {
+                setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+                setSelectedCycle(refreshedCycle);
+                setRecords(collection.items);
+                setActivationFailure(null);
+                showToast('Appraisal cycle activation was confirmed after reconnecting.', 'success');
+                try {
+                  setDashboard(await appraisalApi.dashboard());
+                } catch (refreshError) {
+                  setCycleConfigurationError(`Activation was confirmed, but the appraisal dashboard could not be refreshed: ${getAppraisalErrorMessage(refreshError)}`);
+                }
+                return;
+              }
+              reconciliationMessage = `The cycle currently reports Active, but only ${Number.isFinite(recordCount) ? recordCount : 0} of ${readiness.eligibleEmployees} required appraisal records were confirmed. Activation was not reported as successful.`;
+            }
+          } catch (reconciliationError) {
+            reconciliationMessage = `Activation status could not be reconciled after the request timed out: ${getAppraisalErrorMessage(reconciliationError)}`;
+          }
         }
-        return;
+        if (reconciliationMessage) {
+          throw new Error(`${getAppraisalErrorMessage(activationError)} ${reconciliationMessage}`);
+        }
+        throw activationError;
       }
 
-      try {
-        const [refreshedCycle, recordResult] = await Promise.all([
-          appraisalApi.getCycle(cycleId),
-          appraisalApi.listRecords({ page: 1, limit: 20 }),
-        ]);
-        setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
-        setSelectedCycle(refreshedCycle);
-        setRecords(asArray(recordResult));
+      const activationResult = unwrapAppraisalResponse(activationResponse);
+      const failedRecords = Number(activationResult.failedRecords);
+      const totalRecords = Number(activationResult.totalRecords);
+      if (failedRecords !== 0 || !Number.isFinite(totalRecords) || totalRecords !== readiness.eligibleEmployees) {
+        throw new Error('The backend did not confirm successful generation of appraisal records. The cycle status was not reported as successfully activated.');
+      }
 
-        const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '')
-          .toLowerCase().replace(/[\s-]+/g, '_');
-        if (!['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
-          const message = refreshedStatus
-            ? `Activation was not confirmed: cycle status is "${refreshedCycle.status || refreshedCycle.cycleStatus}".`
-            : 'Activation was not confirmed because refreshed cycle details did not report an Active status.';
-          setActivationFailure({ cycleId, status: refreshedCycle.status || refreshedCycle.cycleStatus, message });
-          showToast('Cycle activation could not be confirmed.', 'error');
-          return;
+      const refreshedCycle = await appraisalApi.getCycle(cycleId);
+      const refreshedStatus = String(refreshedCycle.status || refreshedCycle.cycleStatus || '')
+        .toLowerCase().replace(/[\s-]+/g, '_');
+      if (!['active', 'in_progress', 'ongoing'].includes(refreshedStatus)) {
+        const status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
+        throw new Error(status
+          ? `Activation was not confirmed: cycle status is "${status}".`
+          : 'Activation was not confirmed because refreshed cycle details did not report an Active status.');
+      }
+
+      setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+      setSelectedCycle(refreshedCycle);
+      setActivationFailure(null);
+      showToast('Appraisal cycle activated.', 'success');
+      const [dashboardRefresh, recordsRefresh] = await Promise.allSettled([
+        appraisalApi.dashboard(),
+        appraisalApi.listRecords({ cycleId, page: 1, limit: 100 }),
+      ]);
+      const refreshErrors = [];
+      if (dashboardRefresh.status === 'fulfilled') {
+        setDashboard(dashboardRefresh.value);
+      } else {
+        refreshErrors.push(`dashboard: ${getAppraisalErrorMessage(dashboardRefresh.reason)}`);
+      }
+      if (recordsRefresh.status === 'fulfilled') {
+        setRecords(normalizeAppraisalCollection(recordsRefresh.value).items);
+      } else {
+        refreshErrors.push(`appraisal records: ${getAppraisalErrorMessage(recordsRefresh.reason)}`);
+      }
+      if (tab === 'cycles') {
+        try {
+          const cycleResult = await appraisalApi.listCycles({
+            page, limit: 20, search: debouncedSearch || undefined,
+            status: cycleStatusFilter || undefined,
+          });
+          setCycles(asArray(cycleResult));
+          setPagination(normalizeAppraisalCollection(cycleResult).pagination);
+        } catch (refreshError) {
+          refreshErrors.push(`cycle list: ${getAppraisalErrorMessage(refreshError)}`);
         }
-        setActivationFailure(null);
-        showToast('Appraisal cycle activated.', 'success');
-      } catch (refreshError) {
-        const message = `Activation was submitted, but refreshed cycle or appraisal records could not be loaded: ${getAppraisalErrorMessage(refreshError)}`;
-        setActivationFailure({ cycleId, message });
-        showToast('Activation succeeded, but refreshed data could not be loaded.', 'error');
+      }
+      if (refreshErrors.length > 0) {
+        const message = `Activation was confirmed, but these views could not be refreshed: ${refreshErrors.join('; ')}`;
+        if (tab === 'cycles') setCycleConfigurationError(message);
+        else setError(message);
+        showToast('Activation succeeded, but some appraisal data could not be refreshed.', 'warning');
       }
     } catch (requestError) {
-      const message = getAppraisalErrorMessage(requestError);
+      let message = reconciliationMessage || getAppraisalErrorMessage(requestError);
+      let status = cycle.status || cycle.cycleStatus || '';
+      try {
+        const refreshedCycle = await appraisalApi.getCycle(cycleId);
+        status = refreshedCycle.status || refreshedCycle.cycleStatus || '';
+        setCycles((previous) => previous.map((item) => getId(item) === cycleId ? refreshedCycle : item));
+        setSelectedCycle((previous) => getId(previous) === cycleId ? refreshedCycle : previous);
+      } catch (refreshError) {
+        message = `${message} Cycle status could not be refreshed: ${getAppraisalErrorMessage(refreshError)}`;
+      }
       setActivationFailure({
         cycleId,
         details: normalizeAppraisalReadiness(getAppraisalActivationDetails(requestError)),
-        status: cycle.status || cycle.cycleStatus || '',
+        status,
         message,
       });
       showToast(message, 'error');
     } finally {
       activationInFlightRef.current = false;
+      setActivatingCycleId('');
       setReadinessLoadingCycleId('');
     }
   };
@@ -558,9 +614,17 @@ export const AppraisalView = ({ initialTab }) => {
     }
     const actionLabel = action === 'close' ? 'close' : 'archive';
     if (!window.confirm(`Are you sure you want to ${actionLabel} "${getName(cycle, 'this cycle')}"?`)) return;
+    const reason = window.prompt(`Enter a reason to ${actionLabel} this cycle.`);
+    if (reason === null) return;
+    if (reason.trim().length < 3) {
+      showToast('Enter a reason with at least 3 characters.', 'error');
+      return;
+    }
     await runAction(
       `Appraisal cycle ${actionLabel}d.`,
-      () => action === 'close' ? appraisalApi.closeCycle(cycleId) : appraisalApi.archiveCycle(cycleId)
+      () => action === 'close'
+        ? appraisalApi.closeCycle(cycleId, { reason: reason.trim() })
+        : appraisalApi.archiveCycle(cycleId, { reason: reason.trim() })
     );
   };
 
@@ -631,6 +695,21 @@ export const AppraisalView = ({ initialTab }) => {
     }
   };
 
+  useEffect(() => {
+    if (!notificationRecordId) return undefined;
+    let active = true;
+    appraisalApi.getRecord(notificationRecordId)
+      .then((detail) => {
+        if (active) setSelectedRecord(detail);
+      })
+      .catch((requestError) => {
+        if (active) showToast(getAppraisalErrorMessage(requestError), 'error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [notificationRecordId, userRole, userIdentity]);
+
   const openCycle = async (cycle) => {
     const id = getId(cycle);
     if (!id) {
@@ -658,28 +737,36 @@ export const AppraisalView = ({ initialTab }) => {
       showToast('This action is not permitted for your role or the current workflow stage.', 'error');
       return;
     }
-    if (['return', 'reject'].includes(stage) && !String(payload.reason || '').trim()) {
-      showToast('A reason is required for this action.', 'error');
+    const version = Number(record.version);
+    if (!Number.isInteger(version) || version < 1) {
+      showToast('Cannot update this appraisal: the latest record version is unavailable. Refresh the record and try again.', 'error');
       return;
     }
+    if (['return', 'reject', 'admin'].includes(stage) && String(payload.reason || '').trim().length < 3) {
+      showToast('Enter a reason with at least 3 characters for this action.', 'error');
+      return;
+    }
+    const versionedPayload = { ...payload, version };
     const action = stage === 'tl'
-      ? () => appraisalApi.teamLeadReview(id, payload)
+      ? () => appraisalApi.teamLeadReview(id, versionedPayload)
       : stage === 'hr'
-        ? () => appraisalApi.hrReview(id, payload)
+        ? () => appraisalApi.hrReview(id, versionedPayload)
         : stage === 'admin'
-          ? () => appraisalApi.adminDecision(id, payload)
+          ? () => appraisalApi.adminDecision(id, {
+            ...versionedPayload,
+            decision: payload.decision === 'Rejected' ? 'Rejected' : 'Approved',
+          })
           : stage === 'publish'
-            ? () => appraisalApi.publish(id)
+            ? () => appraisalApi.publish(id, { version })
             : stage === 'acknowledge'
-              ? () => appraisalApi.acknowledge(id, payload)
+              ? () => appraisalApi.acknowledge(id, {
+                ...versionedPayload,
+                acknowledged: true,
+              })
                 : stage === 'return'
-                  ? () => userRole === 'hr'
-                    ? appraisalApi.hrReview(id, { ...payload, decision: 'return' })
-                    : userRole === 'admin'
-                      ? appraisalApi.adminDecision(id, { ...payload, decision: 'return' })
-                      : appraisalApi.teamLeadReview(id, { ...payload, decision: 'return' })
+                  ? () => appraisalApi.returnForCorrection(id, versionedPayload)
                   : userRole === 'admin'
-                    ? () => appraisalApi.adminDecision(id, payload)
+                    ? () => appraisalApi.adminDecision(id, versionedPayload)
                     : null;
     if (!action) {
       showToast('This action is not available for your role.', 'error');
@@ -720,6 +807,7 @@ export const AppraisalView = ({ initialTab }) => {
         draft,
         fields: values.fields,
         criteriaRatings: values.criteriaRatings,
+        criteria: getRecordCriteria(selfAssessmentRecord),
         requiredCriteria: getRecordCriteria(selfAssessmentRecord).map((criterion) => criterion.name),
         ratingRange: getRatingRange(selfAssessmentRecord),
       });
@@ -794,9 +882,9 @@ export const AppraisalView = ({ initialTab }) => {
           <button type="button" onClick={() => load(tab)} className="font-semibold underline">Retry</button>
         </div>
       )}
-      {tab === 'cycles' && cycleConfigurationError && (
+      {tab === 'cycles' && (cycleConfigurationError || cycleLoadError) && (
         <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {cycleConfigurationError}
+          {cycleConfigurationError || cycleLoadError}
         </div>
       )}
 
@@ -918,6 +1006,15 @@ export const AppraisalView = ({ initialTab }) => {
           </div>
           {loading && !loadedTabs.has(tab) ? <Loading /> : (
             <DataTable
+              emptyMessage={isHr
+                ? (cycleLoadError
+                  ? 'Cycle data is unavailable until the access or load issue above is resolved.'
+                  : cycles.length === 0
+                    ? 'No appraisal cycles are available in your authorized company scope. If you expected cycles here, ask an administrator to verify your company access.'
+                    : 'No cycles match the current search or status filter.')
+                : (cycleLoadError
+                  ? 'Cycle data is unavailable until the access or load issue above is resolved.'
+                  : cycles.length === 0 ? 'No appraisal cycles found.' : 'No cycles match the current search or status filter.')}
               rows={cycles.filter((row) => {
                 const status = String(row.status || row.cycleStatus || '').toLowerCase();
                 return `${getName(row)} ${status}`.toLowerCase().includes(search.toLowerCase())
@@ -936,23 +1033,45 @@ export const AppraisalView = ({ initialTab }) => {
                 const isEditableStatus = ['draft', 'scheduled'].includes(String(row.status || row.cycleStatus || '').trim().toLowerCase());
                 const isActivatableStatus = isDraft || String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'scheduled';
                 const canManage = isAdmin || isHr;
+                const readiness = cycleReadinessById[cycleId] || getCycleReadiness(row);
+                const readinessBlocksActivation = readiness?.ready === false;
+                const activationInProgress = activatingCycleId === cycleId;
                 return (
                   <div className="flex justify-end gap-3">
                     <button type="button" onClick={() => openCycle(row)} className="text-xs font-semibold text-sky-700">View</button>
-                    {canManage && isEditableStatus && cycleId && cycleAllowsAction(row, userRole, 'edit') && (
+                    {canManage && isEditableStatus && cycleId && !readinessBlocksActivation && cycleAllowsAction(row, userRole, 'edit') && (
                       <button type="button" disabled={loading} onClick={() => editCycle(row)} className="text-xs font-semibold text-slate-700 disabled:opacity-50">
                         Edit
                       </button>
                     )}
-                    {canManage && isActivatableStatus && cycleId && cycleAllowsAction(row, userRole, 'activate') && (
-                      <button type="button" disabled={loading || readinessLoadingCycleId === cycleId} title="Fetch backend readiness before activation" onClick={() => checkCycleReadiness(row)} className="text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
-                        {readinessLoadingCycleId === cycleId ? 'Checking…' : 'Activate'}
+                    {canManage && isEditableStatus && cycleId && readinessBlocksActivation && cycleAllowsAction(row, userRole, 'edit') && (
+                      <button
+                        type="button"
+                        disabled={loading || activationInProgress}
+                        onClick={() => {
+                          setReviewerIssuesFocus(true);
+                          editCycle(row);
+                        }}
+                        className="text-xs font-semibold text-amber-700 disabled:opacity-50"
+                      >
+                        Resolve reviewers
                       </button>
                     )}
-                    {canManage && cycleId && cycleAllowsAction(row, userRole, 'close') && (
+                    {canManage && isActivatableStatus && cycleId && cycleAllowsAction(row, userRole, 'activate') && (
+                      <button
+                        type="button"
+                        disabled={loading || readinessBlocksActivation || readinessLoadingCycleId === cycleId || activationInProgress}
+                        title={readinessBlocksActivation ? 'Backend readiness is not ready; resolve reviewer issues first.' : 'Fetch backend readiness before activation'}
+                        onClick={() => checkCycleReadiness(row)}
+                        className="text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {activationInProgress ? 'Activating…' : readinessLoadingCycleId === cycleId ? 'Checking…' : 'Activate'}
+                      </button>
+                    )}
+                    {canManage && ['active', 'in_progress', 'ongoing'].includes(String(row.status || row.cycleStatus || '').trim().toLowerCase()) && cycleId && cycleAllowsAction(row, userRole, 'close') && (
                       <button type="button" disabled={loading} onClick={() => updateCycleStatus(row, 'close')} className="text-xs font-semibold text-amber-700 disabled:opacity-50">Close</button>
                     )}
-                    {canManage && cycleId && cycleAllowsAction(row, userRole, 'archive') && (
+                    {canManage && String(row.status || row.cycleStatus || '').trim().toLowerCase() === 'completed' && cycleId && cycleAllowsAction(row, userRole, 'archive') && (
                       <button type="button" disabled={loading} onClick={() => updateCycleStatus(row, 'archive')} className="text-xs font-semibold text-rose-700 disabled:opacity-50">Archive</button>
                     )}
                   </div>
@@ -1075,16 +1194,20 @@ export const AppraisalView = ({ initialTab }) => {
             </p>
             <ActivationValidationDetails details={activationConfirmation.readiness} cycle={activationConfirmation.cycle} />
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" disabled={loading} onClick={() => setActivationConfirmation(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">
+              <button type="button" disabled={loading || activatingCycleId === getId(activationConfirmation.cycle)} onClick={() => setActivationConfirmation(null)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={loading || readinessLoadingCycleId === getId(activationConfirmation.cycle) || !readinessCanActivate(activationConfirmation.readiness)}
+                disabled={loading || activatingCycleId === getId(activationConfirmation.cycle) || readinessLoadingCycleId === getId(activationConfirmation.cycle) || !readinessCanActivate(activationConfirmation.readiness)}
                 onClick={activateAppraisalCycle}
                 className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {readinessLoadingCycleId === getId(activationConfirmation.cycle) ? 'Validating…' : 'Activate Cycle'}
+                {activatingCycleId === getId(activationConfirmation.cycle)
+                  ? 'Activating…'
+                  : readinessLoadingCycleId === getId(activationConfirmation.cycle)
+                    ? 'Validating…'
+                    : 'Activate Cycle'}
               </button>
             </div>
           </section>
@@ -1105,7 +1228,7 @@ const Loading = () => (
   </div>
 );
 
-const DataTable = ({ rows, columns, actions }) => (
+const DataTable = ({ rows, columns, actions, emptyMessage = 'No appraisal records found.' }) => (
   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
     <table className="w-full min-w-[700px] text-left text-sm">
       <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
@@ -1117,7 +1240,7 @@ const DataTable = ({ rows, columns, actions }) => (
             {columns.map(([name, getter]) => <td key={name} className="px-4 py-3 text-slate-700">{getter(row)}</td>)}
             <td className="px-4 py-3 text-right">{actions(row)}</td>
           </tr>
-        )) : <tr><td colSpan={columns.length + 1} className="px-4 py-12 text-center text-slate-500">No appraisal records found.</td></tr>}
+        )) : <tr><td colSpan={columns.length + 1} className="px-4 py-12 text-center text-slate-500">{emptyMessage}</td></tr>}
       </tbody>
     </table>
   </div>
@@ -1204,10 +1327,17 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
   const employeeId = (employee) => String(employee.employeeId || employee.id || employee._id || '');
   const assignmentFor = (employee) => {
     const id = employeeId(employee);
-    return resolvedAssignments.find((item) => String(item.employeeId || getId(item.employee) || '') === id)
-      || assignments.find((item) => String(item.employeeId || '') === id);
+    return resolvedAssignments.find((item) => getReferenceId(item.employeeId || item.employee) === id)
+      || assignments.find((item) => getReferenceId(item.employeeId) === id);
   };
   const assignmentStatus = (employee) => {
+    const employeeIdValue = employeeId(employee);
+    const readinessIssue = readiness?.issues?.find((issue) =>
+      getReferenceId(issue.employeeId || issue.employee) === employeeIdValue
+    );
+    if (readinessIssue) {
+      return getActivationIssueCategory(readinessIssue) === 'Missing reviewer assignment' ? 'missing' : 'invalid';
+    }
     const assignment = assignmentFor(employee);
     const status = String(assignment?.status || assignment?.assignmentStatus || '').toLowerCase();
     if (status) {
@@ -1234,6 +1364,7 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
     if (reviewerFilter === 'all') return true;
     return assignmentStatus(employee) === reviewerFilter;
   });
+  const readinessIssues = getActivationIssueRows(readiness);
 
   const saveEligibility = async () => {
     if (!selectedEmployees.length) {
@@ -1272,12 +1403,12 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
     try {
       const selectedSet = new Set(selectedAssignmentEmployees);
       const retainedAssignments = assignments
-        .filter((assignment) => !selectedSet.has(String(assignment.employeeId || '')))
+        .filter((assignment) => !selectedSet.has(getReferenceId(assignment.employeeId)))
         .map((assignment) => ({
-          employeeId: String(assignment.employeeId || ''),
-          teamLeadId: String(assignment.teamLeadId || ''),
+          employeeId: getReferenceId(assignment.employeeId),
+          teamLeadId: getReferenceId(assignment.teamLeadId),
           supportingReviewerIds: Array.isArray(assignment.supportingReviewerIds)
-            ? assignment.supportingReviewerIds.map(String)
+            ? assignment.supportingReviewerIds.map(getReferenceId)
             : [],
         }))
         .filter((assignment) => assignment.employeeId && assignment.teamLeadId);
@@ -1359,6 +1490,12 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
               <div><p className="text-xs text-slate-500">Status</p><p className={`font-bold ${readiness.ready ? 'text-emerald-700' : 'text-rose-700'}`}>{readiness.ready ? 'Ready' : 'Not Ready'}</p></div>
             </div>
           )}
+          {readinessIssues.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-white p-3">
+              <h3 className="text-sm font-semibold text-amber-800">Reviewer validation warnings</h3>
+              <ActivationIssueTable rows={readinessIssues} />
+            </div>
+          )}
 
           <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 md:grid-cols-4">
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search employee name or code" className="h-10 rounded-lg border border-slate-300 px-3 text-sm" />
@@ -1385,7 +1522,7 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
           <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 lg:grid-cols-[1fr_1fr_1fr]">
             <select value={bulkReviewerId} onChange={(event) => setBulkReviewerId(event.target.value)} className="h-10 rounded-lg border border-slate-300 px-3 text-sm">
               <option value="">Select reviewer</option>
-              {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer !== false).map((reviewer) => (
+              {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer === true).map((reviewer) => (
                 <option key={getId(reviewer) || reviewer.reviewerId} value={reviewer.reviewerId || getId(reviewer)}>{reviewer.name || reviewer.fullName || reviewer.email} · {reviewer.role || 'Reviewer'}</option>
               ))}
             </select>
@@ -1412,7 +1549,7 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
                 {filteredAssignments.map((employee) => {
                   const id = employeeId(employee);
                   const assignment = assignmentFor(employee);
-                  const reviewerId = String(assignment?.teamLeadId || assignment?.reviewerId || '');
+                  const reviewerId = getReferenceId(assignment?.teamLeadId || assignment?.reviewerId || assignment?.reviewer);
                   const status = assignmentStatus(employee);
                   return (
                     <tr key={id} className="hover:bg-slate-50">
@@ -1429,7 +1566,7 @@ const ReviewerAndEligibilityConfiguration = ({ cycleId, initialReviewerFilter = 
                       <td className="px-3 py-3">
                         <select value={reviewerId} onChange={(event) => saveIndividualAssignment(id, event.target.value)} disabled={saving} className="h-9 max-w-[220px] rounded-lg border border-slate-300 px-2 text-xs">
                           <option value="">Assign/Change reviewer</option>
-                          {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer !== false).map((reviewer) => (
+                          {reviewers.filter((reviewer) => reviewer.canBePrimaryReviewer === true).map((reviewer) => (
                             <option key={getId(reviewer) || reviewer.reviewerId} value={reviewer.reviewerId || getId(reviewer)}>{reviewer.name || reviewer.fullName || reviewer.email}</option>
                           ))}
                         </select>
@@ -1534,10 +1671,10 @@ const RecentActivity = ({ items }) => {
 };
 
 const SelfAssessment = ({ record, submitting, onSave }) => {
-  const initialValues = getSelfAssessmentFormValues(record);
+  const criteriaList = getRecordCriteria(record);
+  const initialValues = getSelfAssessmentFormValues(record, criteriaList);
   const [payload, setPayload] = useState(initialValues.fields);
   const [ratings, setRatings] = useState(initialValues.criteriaRatings);
-  const criteriaList = getRecordCriteria(record);
   const ratingOptions = getRatingOptions(record);
 
   const setField = (key, value) => setPayload((current) => ({ ...current, [key]: value }));
@@ -1778,22 +1915,29 @@ const recordAllowsAction = (record, role, action) => {
   }
   if (action === 'hr') return role === 'hr' && stage.includes('hr');
   if (action === 'admin') return role === 'admin' && (stage.includes('admin') || stage.includes('final'));
-  if (action === 'publish') return role === 'admin' && String(record.status || '').toLowerCase().includes('approved');
+  if (action === 'publish') {
+    return ['admin', 'hr'].includes(role)
+      && String(record.status || '').toLowerCase() === 'approved'
+      && (stage.includes('publication') || stage.includes('publish'));
+  }
   return action === 'acknowledge' && role === 'employee' && String(record.status || '').toLowerCase() === 'published';
 };
 
 const getRecordCriteria = (record) => {
   const candidates = [
     record.criteria,
+    record.evaluationTemplate?.criteria,
     record.scoringTemplate?.criteria,
     record.cycle?.criteria,
+    record.cycle?.evaluationTemplate?.criteria,
     record.appraisalCycle?.criteria,
+    record.appraisalCycle?.evaluationTemplate?.criteria,
   ];
   const configured = candidates.find(Array.isArray);
-  if (!configured?.length) return criteria.map(([name, weight]) => ({ name, weight }));
+  if (!configured?.length) return criteria.map(([name, weight]) => ({ key: name, name, weight }));
   return configured.map((item) => typeof item === 'string'
-    ? { name: item, weight: undefined }
-    : { ...item, name: item.name || item.label || item.title });
+    ? { key: item, name: item, weight: undefined }
+    : { ...item, key: item.key || item.name || item.label || item.title, name: item.name || item.label || item.title });
 };
 
 const getRatingRange = (record) => {
@@ -1818,28 +1962,29 @@ const getRatingOptions = (record) => {
 };
 
 const RecordDrawer = ({ record, role, onClose, onAction, submitting }) => {
-  const [ratings, setRatings] = useState(record.teamLeadReview?.criteriaRatings || record.hrReview?.criteriaRatings || {});
+  const criteriaList = getRecordCriteria(record);
+  const existingRatings = record.teamLeadReview?.criteriaRatings || record.hrReview?.criteriaRatings || {};
+  const [ratings, setRatings] = useState(() => normalizeCriteriaRatings(existingRatings, criteriaList));
   const [reviewFields, setReviewFields] = useState({
     strengths: record.teamLeadReview?.strengths || record.hrReview?.strengths || '',
     improvementAreas: record.teamLeadReview?.improvementAreas || record.hrReview?.improvementAreas || '',
     comments: record.teamLeadReview?.comments || record.hrReview?.comments || '',
-    recommendation: record.hrReview?.recommendation || '',
+    recommendation: record.hrReview?.recommendations || record.hrReview?.recommendation || '',
   });
   const [reason, setReason] = useState('');
   const employeeView = role === 'employee';
   const published = String(record.status || '').toLowerCase() === 'published';
-  const criteriaList = getRecordCriteria(record);
   const ratingOptions = getRatingOptions(record);
   const selfAssessment = record.selfAssessment || record.selfAssessmentData;
 
-  const reviewPayload = (draft) => ({
-    ...reviewFields,
-    criteriaRatings: ratings,
+  const reviewPayload = () => buildAppraisalReviewPayload({
+    fields: reviewFields,
+    ratings,
+    criteria: criteriaList,
     version: record.version,
-    draft,
   });
 
-  const submitReview = (stage) => onAction(stage, record, reviewPayload(false));
+  const submitReview = (stage) => onAction(stage, record, reviewPayload());
   const canReview = (stage) => recordAllowsAction(record, role, stage);
 
   return (
@@ -1909,8 +2054,7 @@ const RecordDrawer = ({ record, role, onClose, onAction, submitting }) => {
               </label>
             )}
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" disabled={submitting} onClick={() => onAction(canReview('tl') ? 'tl' : 'hr', record, { ...reviewPayload(true) })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">Save draft</button>
-              {recordAllowsAction(record, role, 'return') && <button type="button" disabled={submitting || !reason.trim()} onClick={() => onAction('return', record, { reason: reason.trim(), version: record.version })} className="rounded-lg border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-800 disabled:opacity-50">Return for correction</button>}
+              {recordAllowsAction(record, role, 'return') && <button type="button" disabled={submitting || reason.trim().length < 3} onClick={() => onAction('return', record, { reason: reason.trim(), version: record.version })} className="rounded-lg border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-800 disabled:opacity-50">Return for correction</button>}
               <button type="submit" disabled={submitting || criteriaList.some((criterion) => !ratings[criterion.name])} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{canReview('tl') ? 'Submit to HR' : 'Submit to Admin'}</button>
             </div>
           </form>
@@ -1923,15 +2067,15 @@ const RecordDrawer = ({ record, role, onClose, onAction, submitting }) => {
               <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-sm font-normal" />
             </label>
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" disabled={submitting || !reason.trim()} onClick={() => onAction('reject', record, { decision: 'reject', reason: reason.trim(), version: record.version })} className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 disabled:opacity-50">Reject</button>
-              <button type="button" disabled={submitting || !reason.trim()} onClick={() => onAction('return', record, { reason: reason.trim(), version: record.version })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">Return</button>
-              <button type="button" disabled={submitting} onClick={() => onAction('admin', record, { decision: 'approve', version: record.version })} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Approve appraisal</button>
+              <button type="button" disabled={submitting || reason.trim().length < 3} onClick={() => onAction('reject', record, { decision: 'Rejected', reason: reason.trim(), version: record.version })} className="rounded-lg border border-rose-300 px-3 py-2 text-sm font-semibold text-rose-700 disabled:opacity-50">Reject</button>
+              <button type="button" disabled={submitting || reason.trim().length < 3} onClick={() => onAction('return', record, { reason: reason.trim(), version: record.version })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">Return</button>
+              <button type="button" disabled={submitting || reason.trim().length < 3} onClick={() => onAction('admin', record, { decision: 'Approved', reason: reason.trim(), version: record.version })} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Approve appraisal</button>
             </div>
           </div>
         )}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
-          {recordAllowsAction(record, role, 'publish') && <button type="button" disabled={submitting} onClick={() => onAction('publish', record)} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Publish result</button>}
-          {recordAllowsAction(record, role, 'acknowledge') && <button type="button" disabled={submitting} onClick={() => onAction('acknowledge', record)} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Acknowledge result</button>}
+          {recordAllowsAction(record, role, 'publish') && <button type="button" disabled={submitting} onClick={() => onAction('publish', record, { version: record.version })} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Publish result</button>}
+          {recordAllowsAction(record, role, 'acknowledge') && <button type="button" disabled={submitting} onClick={() => onAction('acknowledge', record, { version: record.version, acknowledged: true })} className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Acknowledge result</button>}
         </div>
       </div>
     </div>
@@ -1972,45 +2116,131 @@ const ReadableRecordData = ({ value }) => {
   );
 };
 
-const firstProvided = (...values) => values.find((value) => value !== undefined && value !== null && value !== '');
-const reviewerAssignmentCount = (value, explicitCount) => {
-  const count = firstProvided(explicitCount, value);
-  if (Array.isArray(count)) return count.length;
-  if (count && typeof count === 'object') {
-    return firstProvided(count.count, count.total, count.items?.length, count.employees?.length) ?? 'Not provided';
-  }
-  return count ?? 'Not provided';
-};
-
 const formatIssueValue = (value) => {
   if (value === undefined || value === null || value === '') return '';
   if (Array.isArray(value)) return value.map(formatIssueValue).filter(Boolean).join('; ');
   if (typeof value !== 'object') return String(value);
   const message = value.message || value.msg || value.reason || value.error || value.detail;
   if (message !== undefined) return formatIssueValue(message);
-  return Object.entries(value).map(([key, item]) => `${key}: ${formatIssueValue(item)}`).join('; ');
+  return Object.entries(value)
+    .filter(([key]) => !/id$/i.test(key))
+    .map(([key, item]) => `${key}: ${formatIssueValue(item)}`)
+    .filter((entry) => !entry.endsWith(': '))
+    .join('; ');
 };
 
-const formatActivationIssue = (issue) => {
-  if (typeof issue === 'string') return issue;
-  if (!issue || typeof issue !== 'object') return String(issue ?? 'Reviewer assignment issue');
-  const employee = issue.employee || issue.employeeDetails || issue.employeeName || issue.name;
-  const employeeName = employee ? getName(employee, '') : '';
-  const rawEmployeeId = issue.employeeCode || issue.employeeId || issue.employeeID || getId(employee);
-  const employeeId = rawEmployeeId && typeof rawEmployeeId === 'object'
-    ? getId(rawEmployeeId) || getName(rawEmployeeId, '')
-    : rawEmployeeId;
-  const person = [employeeName, employeeId && employeeId !== employeeName ? `ID ${employeeId}` : '']
-    .filter(Boolean).join(' · ');
-  const reason = issue.reason || issue.message || issue.error || issue.description || issue.validationMessage;
-  const reasonText = formatIssueValue(reason);
-  return [person, reasonText || 'Reviewer assignment needs attention.'].filter(Boolean).join(': ');
+const firstProvided = (...values) => values.find((value) => value !== undefined && value !== null && value !== '');
+const reviewerAssignmentCount = (value) => {
+  if (Array.isArray(value)) return value.length;
+  if (value && typeof value === 'object') {
+    return firstProvided(value.count, value.total, value.items?.length, value.employees?.length) ?? 'Not provided';
+  }
+  return value ?? 'Not provided';
 };
+
+const toIssueList = (value) => {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') return value.trim() ? [value] : [];
+  if (!value || typeof value !== 'object') return [];
+  if (Array.isArray(value.items)) return value.items;
+  if (Array.isArray(value.employees)) return value.employees;
+  if ('count' in value || 'total' in value) return [];
+  return [value];
+};
+
+const getActivationIssueCategory = (issue, fallback = '') => {
+  const code = String(issue?.code || issue?.type || issue?.category || issue?.status || issue?.reason || '').toUpperCase();
+  if (code.includes('REVIEWER_ASSIGNMENT_MISSING') || code.includes('MISSING') || code === 'UNASSIGNED') {
+    return 'Missing reviewer assignment';
+  }
+  if (code.includes('REVIEWER_ROLE_INVALID') || code.includes('ROLE_INVALID')) {
+    return 'Reviewer role invalid';
+  }
+  if (code.includes('REVIEWER_INACTIVE') || code.includes('INACTIVE')) {
+    return 'Reviewer inactive';
+  }
+  if (code.includes('INVALID') || code.includes('UNAUTHORIZED') || code.includes('CROSS_COMPANY')) {
+    return 'Invalid reviewer assignment';
+  }
+  if (fallback) return fallback;
+  return 'Reviewer assignment issue';
+};
+
+const getActivationIssueRows = (details) => {
+  const readiness = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
+  const issueCandidates = [
+    ...toIssueList(readiness.issues),
+    ...toIssueList(readiness.missingReviewerEmployees).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Missing reviewer assignment' })),
+    ...toIssueList(readiness.missingReviewerAssignmentDetails).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Missing reviewer assignment' })),
+    ...toIssueList(readiness.employeesMissingReviewers).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Missing reviewer assignment' })),
+    ...toIssueList(readiness.invalidReviewerEmployees).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Invalid reviewer assignment' })),
+    ...toIssueList(readiness.invalidReviewerAssignmentDetails).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Invalid reviewer assignment' })),
+    ...toIssueList(readiness.employeesWithInvalidReviewers).map((issue) => ({ ...(typeof issue === 'object' ? issue : { message: issue }), _categoryFallback: 'Invalid reviewer assignment' })),
+  ];
+  const rows = new Map();
+  issueCandidates.forEach((issue, index) => {
+    const item = typeof issue === 'string' ? { message: issue } : issue || {};
+    const employee = item.employee || item.employeeDetails || {};
+    const rawEmployeeName = item.employeeName || item.name || getName(employee, '');
+    const employeeName = typeof rawEmployeeName === 'string' ? rawEmployeeName : getName(rawEmployeeName, '');
+    const rawEmployeeCode = item.employeeCode || item.employeeIDCode || employee.employeeCode || employee.code || '';
+    const employeeCode = typeof rawEmployeeCode === 'string' || typeof rawEmployeeCode === 'number' ? String(rawEmployeeCode) : '';
+    const code = String(item.code || item.type || item.category || item.status || '').toUpperCase();
+    const category = getActivationIssueCategory(item, item._categoryFallback);
+    const defaultAction = category === 'Missing reviewer assignment'
+      ? 'Assign an active, authorized Team Lead to this employee, then refresh readiness.'
+      : category === 'Reviewer role invalid'
+        ? 'Select an active Team Lead authorized for this employee and cycle, then refresh readiness.'
+        : category === 'Reviewer inactive'
+          ? 'Replace the inactive reviewer with an active, authorized Team Lead, then refresh readiness.'
+          : 'Correct the reviewer assignment using an active, authorized Team Lead, then refresh readiness.';
+    const recommendedAction = item.recommendedAction || item.action || item.message || item.reason
+      || item.validationMessage || defaultAction;
+    const employeeIdentity = getId(item.employeeId) || item.employeeId || getId(employee) || employeeCode || employeeName || `issue-${index}`;
+    const key = `${employeeIdentity}:${code || category}`;
+    if (!rows.has(key)) {
+      rows.set(key, {
+        key,
+        employeeName: employeeName || 'Employee name unavailable',
+        employeeCode: employeeCode || '-',
+        category,
+        recommendedAction: formatIssueValue(recommendedAction) || defaultAction,
+      });
+    }
+  });
+  return [...rows.values()];
+};
+
+const ActivationIssueTable = ({ rows }) => rows.length > 0 && (
+  <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+    <table className="w-full min-w-[640px] text-left text-sm">
+      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+        <tr>
+          <th className="px-3 py-2">Employee</th>
+          <th className="px-3 py-2">Employee code</th>
+          <th className="px-3 py-2">Issue category</th>
+          <th className="px-3 py-2">Recommended action</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {rows.map((row) => (
+          <tr key={row.key}>
+            <td className="px-3 py-2 font-medium text-slate-800">{row.employeeName}</td>
+            <td className="px-3 py-2 text-slate-600">{row.employeeCode}</td>
+            <td className="px-3 py-2 text-rose-700">{row.category}</td>
+            <td className="px-3 py-2 text-slate-700">{row.recommendedAction}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
 
 const ActivationValidationDetails = ({ details, cycle = {} }) => {
   const readiness = details && typeof details === 'object' && !Array.isArray(details) ? details : {};
   const counts = readiness.counts || readiness.summary || {};
   const reviewerSummary = readiness.reviewerAssignments || readiness.reviewers || {};
+  const issueRows = getActivationIssueRows(readiness);
   const employeeCount = firstProvided(
     readiness.eligibleEmployees, readiness.eligibleEmployeeCount, readiness.eligibleEmployeesCount,
     counts.eligibleEmployees, counts.eligibleEmployeeCount,
@@ -2021,70 +2251,21 @@ const ActivationValidationDetails = ({ details, cycle = {} }) => {
     counts.validReviewerAssignments, counts.validReviewerAssignmentCount,
     reviewerSummary.valid, reviewerSummary.validCount,
   );
-  const missingAssignments = firstProvided(
-    readiness.missingReviewerEmployees, readiness.missingReviewerAssignmentDetails,
-    readiness.employeesMissingReviewers, readiness.missingReviewerAssignments,
-    readiness.missingAssignments, readiness.missingReviewers,
-    counts.missingReviewerAssignments, reviewerSummary.missing, reviewerSummary.missingAssignments,
-  );
-  const invalidAssignments = firstProvided(
-    readiness.invalidReviewerEmployees, readiness.invalidReviewerAssignmentDetails,
-    readiness.employeesWithInvalidReviewers, readiness.invalidReviewerAssignments,
-    readiness.invalidAssignments, readiness.invalidReviewers,
-    counts.invalidReviewerAssignments, reviewerSummary.invalid, reviewerSummary.invalidAssignments,
-  );
   const missingCount = firstProvided(
     readiness.missingReviewerAssignmentCount, readiness.missingReviewerAssignmentsCount,
     counts.missingReviewerAssignments, reviewerSummary.missingCount,
-    reviewerAssignmentCount(missingAssignments, undefined) === 'Not provided'
-      ? undefined
-      : reviewerAssignmentCount(missingAssignments, undefined),
+    reviewerAssignmentCount(readiness.missingReviewerAssignments) === 'Not provided'
+      ? undefined : reviewerAssignmentCount(readiness.missingReviewerAssignments),
   );
   const invalidCount = firstProvided(
     readiness.invalidReviewerAssignmentCount, readiness.invalidReviewerAssignmentsCount,
     counts.invalidReviewerAssignments, reviewerSummary.invalidCount,
-    reviewerAssignmentCount(invalidAssignments, undefined) === 'Not provided'
-      ? undefined
-      : reviewerAssignmentCount(invalidAssignments, undefined),
+    reviewerAssignmentCount(readiness.invalidReviewerAssignments) === 'Not provided'
+      ? undefined : reviewerAssignmentCount(readiness.invalidReviewerAssignments),
   );
-  const toIssueList = (value) => {
-    if (Array.isArray(value)) return value;
-    if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) return [];
-    if (value && typeof value === 'object') {
-      if (Array.isArray(value.items)) return value.items;
-      if (Array.isArray(value.employees)) return value.employees;
-      if ('count' in value || 'total' in value) return [];
-    }
-    return value ? [value] : [];
-  };
-  const allIssues = Array.isArray(readiness.issues) ? readiness.issues : [];
-  const issueCategory = (issue) => {
-    const category = formatIssueValue(issue?.type || issue?.category || issue?.code || issue?.status || issue?.reason || issue).toLowerCase();
-    if (/missing|unassigned|no reviewer|not assigned|no .*assigned/.test(category)) return 'missing';
-    if (/invalid|inactive|unauthori[sz]ed|not active/.test(category)) return 'invalid';
-    return '';
-  };
-  const missingFromIssues = allIssues.filter((issue) => issueCategory(issue) === 'missing');
-  const invalidFromIssues = allIssues.filter((issue) => issueCategory(issue) === 'invalid');
-  const categorizedIssues = new Set([...missingFromIssues, ...invalidFromIssues]);
-  const genericIssues = allIssues.filter((issue) => !categorizedIssues.has(issue));
-  const missingIssues = [...toIssueList(missingAssignments), ...missingFromIssues];
-  const invalidIssues = [...toIssueList(invalidAssignments), ...invalidFromIssues];
+  const otherErrors = toIssueList(readiness.errors);
   const known = details !== undefined && details !== null;
   const readinessValue = readiness.ready === true ? 'Ready' : readiness.ready === false ? 'Not ready' : 'Unknown';
-  const renderIssues = (title, items, action) => items.length > 0 && (
-    <div className="mt-3">
-      <h4 className="font-semibold">{title} ({items.length})</h4>
-      <ul className="mt-1 list-disc space-y-1 pl-5">
-        {items.map((issue, index) => (
-          <li key={`${title}-${index}`}>
-            <span>{formatActivationIssue(issue)}</span>
-            <span className="block text-xs text-slate-600">{action}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 
   if (!known && employeeCount === undefined) {
     return <p className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">Eligibility and reviewer readiness could not be determined.</p>;
@@ -2092,26 +2273,35 @@ const ActivationValidationDetails = ({ details, cycle = {} }) => {
 
   return (
     <section className="mt-5 rounded-lg border border-slate-200 p-3" aria-label="Appraisal activation readiness">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <p className="text-xs text-slate-500">Eligible employees</p>
-          <p className="mt-1 font-semibold text-slate-800">{employeeCount ?? 'Unknown'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-slate-500">Reviewer readiness</p>
-          <p className={`mt-1 font-semibold ${readiness.ready === false ? 'text-rose-700' : 'text-slate-800'}`}>{readinessValue}</p>
-          <p className="mt-1 text-xs text-slate-600">
-            Valid: {reviewerAssignmentCount(validCount, validCount)} · Missing: {reviewerAssignmentCount(missingCount, missingCount)} · Invalid: {reviewerAssignmentCount(invalidCount, invalidCount)}
-          </p>
-        </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {[
+          ['Eligible employees', employeeCount ?? 'Unknown', 'text-slate-800'],
+          ['Valid reviewer assignments', reviewerAssignmentCount(validCount), 'text-slate-800'],
+          ['Missing reviewer assignments', reviewerAssignmentCount(missingCount), 'text-amber-700'],
+          ['Invalid reviewer assignments', reviewerAssignmentCount(invalidCount), 'text-rose-700'],
+          ['Activation readiness', readinessValue, readiness.ready === false ? 'text-rose-700' : 'text-slate-800'],
+        ].map(([label, value, color]) => (
+          <div key={label}>
+            <p className="text-xs text-slate-500">{label}</p>
+            <p className={`mt-1 font-semibold ${color}`}>{value}</p>
+          </div>
+        ))}
       </div>
-      {renderIssues('Missing reviewer assignments', missingIssues, 'Assign an active, authorized Team Lead to this employee, save the assignment, then refresh readiness.')}
-      {renderIssues('Invalid reviewer assignments', invalidIssues, 'Select an active Team Lead account authorized for this employee and cycle, then save and refresh readiness.')}
-      {genericIssues.length > 0 && (
+      {issueRows.length > 0 ? (
+        <>
+          <h4 className="mt-4 font-semibold">Employee validation issues ({issueRows.length})</h4>
+          <ActivationIssueTable rows={issueRows} />
+        </>
+      ) : (
+        (Number(missingCount) > 0 || Number(invalidCount) > 0) && (
+          <p className="mt-3 text-sm text-amber-800">The backend reported reviewer issues but did not provide employee-level details. Open reviewer configuration to inspect and correct assignments.</p>
+        )
+      )}
+      {otherErrors.length > 0 && (
         <div className="mt-3">
-          <h4 className="font-semibold">Other validation issues</h4>
+          <h4 className="font-semibold">Additional activation errors</h4>
           <ul className="mt-1 list-disc space-y-1 pl-5">
-            {genericIssues.map((issue, index) => <li key={`readiness-issue-${index}`}>{formatActivationIssue(issue)}</li>)}
+            {otherErrors.map((issue, index) => <li key={`readiness-error-${index}`}>{formatIssueValue(issue)}</li>)}
           </ul>
         </div>
       )}

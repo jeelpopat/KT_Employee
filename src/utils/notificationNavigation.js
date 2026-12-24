@@ -5,6 +5,42 @@ const normalize = (value) => String(value || '')
   .toUpperCase()
   .replace(/[\s-]+/g, '_');
 
+const getAppraisalRecordId = (notification) => {
+  const candidates = [
+    notification.appraisalRecordId,
+    notification.recordId,
+    notification.data?.appraisalRecordId,
+    notification.data?.recordId,
+    notification.metadata?.appraisalRecordId,
+    notification.metadata?.recordId,
+  ];
+  const recordReference = candidates.find(Boolean);
+  if (recordReference) {
+    return typeof recordReference === 'object'
+      ? recordReference._id || recordReference.id || ''
+      : String(recordReference);
+  }
+  const entityType = normalize(notification.relatedEntityType || notification.entityType);
+  const relatedEntityId = notification.relatedEntityId || notification.entityId;
+  if (entityType.includes('APPRAISAL') && entityType.includes('RECORD') && relatedEntityId) {
+    return typeof relatedEntityId === 'object'
+      ? relatedEntityId._id || relatedEntityId.id || ''
+      : String(relatedEntityId);
+  }
+  return '';
+};
+
+const appraisalDestinationForRole = (role, type) => {
+  if (type.includes('CYCLE') && ['ADMIN', 'HR'].includes(role)) {
+    return '/appraisals/cycles';
+  }
+  if (role === 'ADMIN') return '/appraisals/final';
+  if (role === 'HR') return '/appraisals/hr-review';
+  if (['TEAM_LEAD', 'TEAM_LEADER', 'TL'].includes(role)) return '/appraisals/pending';
+  if (['EMPLOYEE', 'INTERN'].includes(role)) return '/appraisals/self';
+  return null;
+};
+
 export const resolveNotificationDestination = (notification, role) => {
   if (!notification || typeof notification !== 'object') return null;
 
@@ -55,7 +91,12 @@ export const resolveNotificationDestination = (notification, role) => {
   if (type.includes('ATTENDANCE')) return '/attendance';
   if (type.includes('COMP_OFF') || type.includes('COMPOFF')) return '/attendance';
   if (type.includes('DEDUCTION')) return '/employee-deductions';
-  if (type.includes('APPRAISAL') || type.includes('PERFORMANCE')) return '/appraisals/self';
+  if (type.includes('APPRAISAL') || type.includes('PERFORMANCE')) {
+    const destination = appraisalDestinationForRole(normalizedRole, type);
+    if (!destination) return null;
+    const recordId = getAppraisalRecordId(notification);
+    return recordId ? `${destination}?recordId=${encodeURIComponent(recordId)}` : destination;
+  }
   if (type.includes('FOLLOW_UP') || type.includes('DAILY_REPORT')) return '/daily-follow-up';
   if (type.includes('PAYROLL') || type.includes('PAYSLIP') || type.includes('SALARY')) return '/salary';
   if (type.includes('HOLIDAY')) return '/holiday';
@@ -80,7 +121,7 @@ export const openNotificationDestination = ({
   if (!destination) return false;
   closeDropdown?.();
   if (setCurrentTab) {
-    const tab = pathToTab[destination];
+    const tab = pathToTab[destination.split('?')[0]];
     if (tab) setCurrentTab(tab);
   }
   navigate(destination);
