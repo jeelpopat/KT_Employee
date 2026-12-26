@@ -4,7 +4,7 @@
 
 The appraisal UI uses `src/services/appraisalService.js` and the shared authenticated Axios client. Responses are unwrapped through `data`, `result`, and `payload` envelopes (and singular dashboard/cycle/record/report wrappers). List responses accept arrays under `items`, `records`, `cycles`, `appraisals`, `results`, `history`, `auditLogs`, or `logs`. Pagination metadata is read from `pagination`/`meta` or top-level `page`, `limit`, `pageSize`, `total`, `totalCount`, `totalPages`, and `pages`.
 
-Date-only cycle form values are converted to UTC ISO timestamps. Frontend deadline names map to the API names:
+Cycle start dates are sent at UTC midnight. End dates and deadline dates are sent at the end of their selected UTC calendar day, so a date remains valid for the full day. Frontend deadline names map to the API names:
 
 | Form field | API field |
 |---|---|
@@ -23,6 +23,7 @@ The authoritative API is the public `kevalontechnology/KT-backend` `main` branch
 | GET | `/api/appraisals/dashboard` | Role-scoped counts and recent activity |
 | GET | `/api/appraisals/cycles` and `/cycles/:id` | Authorized cycle list and detail |
 | POST / PATCH | `/api/appraisals/cycles` / `/cycles/:id` | Create or edit a cycle |
+| DELETE | `/api/appraisals/cycles/:id` | Soft-cancel an unused Draft cycle; preserves its audit trail |
 | GET | `/api/appraisals/cycles/:id/eligible-employees` | Cycle-eligible employee list |
 | GET | `/api/appraisals/cycles/:id/reviewers` | Active, same-company authorized reviewers |
 | GET | `/api/appraisals/cycles/:id/reviewer-assignments` | Saved and resolved reviewer assignments |
@@ -44,9 +45,9 @@ The authoritative API is the public `kevalontechnology/KT-backend` `main` branch
 
 Audit filters supported by the backend are `entityId`, `actorId`, `action`, `from`, and `to`, plus pagination. Company and role scope come from the authenticated backend request; the client must not require or inject a company ID as an authorization boundary.
 
-Reviewer assignment IDs are strict references: `employeeId` is an Employee ID and `teamLeadId` is an active, authorized Team Lead User ID. Bulk requests must include a reason and preserve unaffected saved overrides. The reviewer list marks valid primary reviewers with `canBePrimaryReviewer: true`.
+Reviewer assignment IDs are strict references: `employeeId` is an Employee ID and `teamLeadId` is an active, authorized Team Lead User ID. The UI matches employees and assignments by stable employee ID (never employee code) and resolves reviewer names/roles from the authorized reviewer list. Bulk requests must include a reason and preserve unaffected saved overrides. The reviewer list marks valid primary reviewers with `canBePrimaryReviewer: true`; backend validation rejects self-review and unauthorized reviewers.
 
-Workflow writes follow the strict backend validators: review requests include `criteriaRatings: [{ key, rating }]` and `version`; admin decisions use `Approved`, `Returned`, or `Rejected` plus a required reason and version; returns use `/return-for-correction` with reason and version; publish requires `{ version }`; acknowledge requires `{ acknowledged: true, version }`. Cycle close and archive require a reason. The UI collects these required values and does not send review drafts because no review-draft contract is exposed.
+Workflow writes follow the strict backend validators: review requests include `criteriaRatings: [{ key, rating }]` and `version`; admin decisions use `Approved`, `Returned`, or `Rejected` plus a required reason and version; returns use `/return-for-correction` with reason and version; publish requires `{ version }`; acknowledge requires `{ acknowledged: true, version }`. Cycle deletion, close, and archive require a reason. The UI only offers draft removal through the backend's soft-cancel route; that route rejects non-Draft cycles and cycles with appraisal records. The UI does not send review drafts because no review-draft contract is exposed.
 
 ## Data visibility and synchronization
 
@@ -65,7 +66,7 @@ The backend source and contract define all reviewer-management endpoints used ab
 
 Supporting-evidence file upload/storage endpoints are not part of the contract; the self-assessment retains text/evidence references only.
 
-The API contract does define only soft cancellation of an unused Draft cycle; the frontend does not offer unrestricted cycle deletion.
+The API contract defines soft cancellation only for an unused Draft cycle. The UI requires a reason and backend confirmation before removing it from the visible cycle list. Editing a cycle refreshes backend readiness; activation remains blocked unless a fresh preflight confirms all required counts and validations.
 
 ## Validation performed
 

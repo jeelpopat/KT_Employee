@@ -17,6 +17,14 @@ const isValidDate = (value) => {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 };
 
+export const isAppraisalDeadlineExpired = (value, now = new Date()) => {
+  const dateOnly = String(value || '').slice(0, 10);
+  if (!isValidDate(dateOnly)) return false;
+  const deadline = new Date(`${dateOnly}T00:00:00`);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return deadline < today;
+};
+
 export const validateAppraisalCycle = (form) => {
   const errors = {};
 

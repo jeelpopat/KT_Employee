@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import {
   APPRAISAL_CYCLE_FIELDS,
+  isAppraisalDeadlineExpired,
   validateAppraisalCycle,
 } from '../src/utils/appraisalCycleValidation.js';
+import {
+  findAppraisalAssignment,
+  findAppraisalReviewer,
+  getAppraisalEmployeeId,
+  getReviewerAssignmentReviewerId,
+} from '../src/utils/appraisalReviewerAssignments.js';
 import api from '../src/api/axios.js';
 import {
   appraisalApi,
@@ -29,6 +36,21 @@ const validCycle = {
 };
 
 assert.deepEqual(validateAppraisalCycle(validCycle), {});
+assert.equal(
+  isAppraisalDeadlineExpired('2026-12-25', new Date(2026, 11, 26, 12)),
+  true,
+  'a deadline on a prior calendar day is reported as expired'
+);
+assert.equal(
+  isAppraisalDeadlineExpired('2026-12-26', new Date(2026, 11, 26, 12)),
+  false,
+  'a deadline remains valid throughout its selected calendar day'
+);
+assert.equal(
+  isAppraisalDeadlineExpired('2026-02-31', new Date(2026, 11, 26)),
+  false,
+  'invalid date values are not reported as expired'
+);
 assert.deepEqual(
   APPRAISAL_CYCLE_FIELDS.filter((field) => field.required).map((field) => field.key),
   [
@@ -224,6 +246,37 @@ assert.deepEqual(reviewPayload, {
 assert.equal('recommendation' in reviewPayload, false);
 assert.equal('draft' in reviewPayload, false);
 
+const duplicateCodeEmployees = [
+  { employeeId: 'employee-record-1', employeeCode: 'DUP-1', name: 'First employee' },
+  { employeeId: 'employee-record-2', employeeCode: 'DUP-1', name: 'Second employee' },
+];
+const resolvedReviewerAssignments = [
+  { employeeId: 'employee-record-1', reviewerId: 'reviewer-user-1', status: 'valid' },
+  { employeeId: 'employee-record-2', reviewerId: 'reviewer-user-2', status: 'valid' },
+];
+const savedReviewerAssignments = [
+  { employeeId: 'employee-record-1', teamLeadId: 'reviewer-user-1' },
+  { employeeId: 'employee-record-2', teamLeadId: 'reviewer-user-2' },
+];
+assert.equal(getAppraisalEmployeeId(duplicateCodeEmployees[0]), 'employee-record-1');
+assert.equal(
+  getReviewerAssignmentReviewerId(findAppraisalAssignment(
+    duplicateCodeEmployees[1],
+    resolvedReviewerAssignments,
+    savedReviewerAssignments
+  )),
+  'reviewer-user-2',
+  'reviewer assignment matching uses stable employee IDs, not duplicate employee codes'
+);
+assert.deepEqual(
+  findAppraisalReviewer('reviewer-user-2', [
+    { reviewerId: 'reviewer-user-1', name: 'First reviewer', role: 'Team Lead' },
+    { reviewerId: 'reviewer-user-2', name: 'Second reviewer', role: 'Team Lead' },
+  ]),
+  { reviewerId: 'reviewer-user-2', name: 'Second reviewer', role: 'Team Lead' },
+  'resolved reviewer IDs map to the authorized reviewer name and role'
+);
+
 let createCycleRequest;
 api.defaults.adapter = async (config) => {
   createCycleRequest = config;
@@ -241,10 +294,12 @@ const createCycleBody = typeof createCycleRequest.data === 'string'
   : createCycleRequest.data;
 assert.equal(createCycleRequest.url, '/api/appraisals/cycles');
 assert.equal(createCycleBody.startDate, '2026-12-01T00:00:00.000Z');
-assert.equal(createCycleBody.endDate, '2026-12-15T00:00:00.000Z');
-assert.equal(createCycleBody.teamLeadReviewDeadline, '2026-12-23T00:00:00.000Z');
-assert.equal(createCycleBody.hrReviewDeadline, '2026-12-24T00:00:00.000Z');
-assert.equal(createCycleBody.adminApprovalDeadline, '2026-12-25T00:00:00.000Z');
+assert.equal(createCycleBody.endDate, '2026-12-15T23:59:59.999Z');
+assert.equal(createCycleBody.selfAssessmentDeadline, '2026-12-22T23:59:59.999Z');
+assert.equal(createCycleBody.teamLeadReviewDeadline, '2026-12-23T23:59:59.999Z');
+assert.equal(createCycleBody.hrReviewDeadline, '2026-12-24T23:59:59.999Z');
+assert.equal(createCycleBody.adminApprovalDeadline, '2026-12-25T23:59:59.999Z');
+assert.equal(createCycleBody.publicationDeadline, '2026-12-26T23:59:59.999Z');
 assert.equal('teamLeadDeadline' in createCycleBody, false);
 assert.equal('hrDeadline' in createCycleBody, false);
 assert.equal('adminDeadline' in createCycleBody, false);
@@ -373,7 +428,9 @@ const workflowRequests = [];
 api.defaults.adapter = async (config) => {
   workflowRequests.push(config);
   return {
-    data: { success: true },
+    data: config.method === 'delete'
+      ? { success: true, data: { cycleId: 'cycle-123', status: 'Cancelled' } }
+      : { success: true },
     status: 200,
     statusText: 'OK',
     headers: {},
@@ -402,6 +459,7 @@ await appraisalApi.publish('record-1', { version: 7 });
 await appraisalApi.acknowledge('record-1', { acknowledged: true, version: 8 });
 await appraisalApi.closeCycle('cycle-123', { reason: 'Review period completed' });
 await appraisalApi.archiveCycle('cycle-123', { reason: 'Records are finalized' });
+await appraisalApi.deleteCycle('cycle-123', { reason: 'Unused duplicate draft' });
 const getBody = (config) => typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
 assert.deepEqual(workflowRequests.map(({ method, url }) => [method, url]), [
   ['post', '/api/appraisals/records/record-1/team-lead-review'],
@@ -412,6 +470,7 @@ assert.deepEqual(workflowRequests.map(({ method, url }) => [method, url]), [
   ['post', '/api/appraisals/records/record-1/acknowledge'],
   ['post', '/api/appraisals/cycles/cycle-123/close'],
   ['post', '/api/appraisals/cycles/cycle-123/archive'],
+  ['delete', '/api/appraisals/cycles/cycle-123'],
 ]);
 assert.deepEqual(getBody(workflowRequests[0]).criteriaRatings, [{ key: 'work_quality', rating: 4 }]);
 assert.equal(getBody(workflowRequests[1]).recommendations, 'Continue development');
@@ -422,6 +481,20 @@ assert.deepEqual(getBody(workflowRequests[4]), { version: 7 });
 assert.deepEqual(getBody(workflowRequests[5]), { acknowledged: true, version: 8 });
 assert.deepEqual(getBody(workflowRequests[6]), { reason: 'Review period completed' });
 assert.deepEqual(getBody(workflowRequests[7]), { reason: 'Records are finalized' });
+assert.deepEqual(getBody(workflowRequests[8]), { reason: 'Unused duplicate draft' });
+
+api.defaults.adapter = async (config) => ({
+  data: { success: true, data: { cycleId: 'cycle-123', status: 'Draft' } },
+  status: 200,
+  statusText: 'OK',
+  headers: {},
+  config,
+});
+await assert.rejects(
+  appraisalApi.deleteCycle('cycle-123', { reason: 'Unused duplicate draft' }),
+  /did not confirm cancellation/i,
+  'draft cycle removal requires explicit backend confirmation'
+);
 
 let auditRequest;
 api.defaults.adapter = async (config) => {

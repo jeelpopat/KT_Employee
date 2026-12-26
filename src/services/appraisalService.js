@@ -72,11 +72,11 @@ export const normalizeAppraisalCollection = (response) => {
 
 const ok = (response) => unwrapAppraisalResponse(response);
 
-const toIsoDateTime = (value) => {
+const toIsoDateTime = (value, endOfDay = false) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) {
     throw new Error(`Invalid appraisal date: ${value}`);
   }
-  const date = new Date(`${value}T00:00:00.000Z`);
+  const date = new Date(`${value}${endOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z'}`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
     throw new Error(`Invalid appraisal date: ${value}`);
   }
@@ -92,12 +92,13 @@ export const buildAppraisalCyclePayload = (form) => {
   } = form;
 
   const payload = { ...cycle };
-  for (const field of ['startDate', 'endDate', 'selfAssessmentDeadline', 'publicationDeadline']) {
-    if (payload[field]) payload[field] = toIsoDateTime(payload[field]);
+  if (payload.startDate) payload.startDate = toIsoDateTime(payload.startDate);
+  for (const field of ['endDate', 'selfAssessmentDeadline', 'publicationDeadline']) {
+    if (payload[field]) payload[field] = toIsoDateTime(payload[field], true);
   }
-  if (teamLeadDeadline) payload.teamLeadReviewDeadline = toIsoDateTime(teamLeadDeadline);
-  if (hrDeadline) payload.hrReviewDeadline = toIsoDateTime(hrDeadline);
-  if (adminDeadline) payload.adminApprovalDeadline = toIsoDateTime(adminDeadline);
+  if (teamLeadDeadline) payload.teamLeadReviewDeadline = toIsoDateTime(teamLeadDeadline, true);
+  if (hrDeadline) payload.hrReviewDeadline = toIsoDateTime(hrDeadline, true);
+  if (adminDeadline) payload.adminApprovalDeadline = toIsoDateTime(adminDeadline, true);
   return payload;
 };
 
@@ -318,7 +319,24 @@ export const appraisalApi = {
   },
   closeCycle: (id, payload) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/close`, payload),
   archiveCycle: (id, payload) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/archive`, payload),
-  cancelCycle: (id, payload = {}) => api.post(`/api/appraisals/cycles/${encodeSegment(id)}/cancel`, payload),
+  deleteCycle: async (id, payload) => {
+    const response = await api.delete(`/api/appraisals/cycles/${encodeSegment(id)}`, { data: payload });
+    const result = unwrapAppraisalResponse(response);
+    if (
+      response?.data?.success === false
+      || result?.success === false
+      || String(result?.status || result?.cycleStatus || '').toLowerCase() !== 'cancelled'
+    ) {
+      const error = new Error(
+        formatErrorValue(response?.data?.message)
+        || formatErrorValue(result?.message)
+        || 'The backend did not confirm cancellation of the unused Draft cycle.'
+      );
+      error.response = { ...response, data: response.data };
+      throw error;
+    }
+    return response;
+  },
   listRecords: async (params = {}, config = {}) => ok(await api.get('/api/appraisals/records', { params, ttl: 0, ...config })),
   getRecord: async (id, config = {}) => ok(await api.get(
     `/api/appraisals/records/${encodeSegment(id)}`,
