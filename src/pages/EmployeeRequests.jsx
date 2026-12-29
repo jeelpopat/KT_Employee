@@ -30,7 +30,8 @@ import {
   ArrowLeft,
   Home,
   Mail,
-  Trash2
+  Archive,
+  RotateCcw
 } from 'lucide-react';
 import api, { clearApiCache } from '../api/axios';
 import { BASE_URL } from '../api/config';
@@ -46,11 +47,10 @@ import {
 import { normalizeGender } from '../utils/employeeRoles';
 import { fetchTeamsList } from '../utils/teamLeadUtils';
 import {
-  findEmployeeDocumentId,
-  getEmployeeList,
-  getEmployeeDocumentId,
-  OBJECT_ID_PATTERN,
-} from '../utils/employeeDeletion';
+  getDisplayEmployeeRequestId,
+  getEmployeeArchiveEndpoint,
+  isEmployeeArchived,
+} from '../utils/employeeArchive.js';
 import {
   getEmployeeRequestCounts,
   getEmployeeRequestStatus,
@@ -61,32 +61,6 @@ import {
 const roleLookupCache = new Map();
 const roleFields = ['role', 'userRole', 'roleName', 'employeeRole', 'roleType', 'roleId', 'roleID', 'role_id'];
 const nestedRoleRecordFields = ['user', 'userId', 'userID', 'employee', 'employeeId', 'employeeID', 'profile'];
-const DELETE_CONFIRMATION_PHRASE = 'DELETE PERMANENTLY';
-const DEFAULT_DELETION_REASON = 'Employee record deletion approved by Admin';
-
-const getBlockingReasonMessages = (blockingReasons) => {
-  const reasons = Array.isArray(blockingReasons)
-    ? blockingReasons
-    : blockingReasons
-      ? [blockingReasons]
-      : [];
-  return reasons.map((reason) => {
-    if (typeof reason === 'string') return reason;
-    if (!reason || typeof reason !== 'object') return String(reason);
-    return reason.message || reason.reason || reason.description || JSON.stringify(reason);
-  }).filter(Boolean);
-};
-
-const readResponseBody = async (response) => {
-  const body = await response.text();
-  if (!body.trim()) return {};
-  try {
-    return JSON.parse(body);
-  } catch {
-    return { message: body };
-  }
-};
-
 const getRoleIds = (record) => {
   const pending = [record];
   const visited = new Set();
@@ -277,15 +251,10 @@ const EmployeeRequests = () => {
   const [submittingApproval, setSubmittingApproval] = useState(false);
   const [approvalError, setApprovalError] = useState('');
   const [successNotification, setSuccessNotification] = useState('');
-  const [deleteModalEmployee, setDeleteModalEmployee] = useState(null);
-  const [deleteConfirmationPhrase, setDeleteConfirmationPhrase] = useState('');
-  const [deleteReason, setDeleteReason] = useState(DEFAULT_DELETION_REASON);
-  const [deleteResolutionLoading, setDeleteResolutionLoading] = useState(false);
-  const [permanentDeleteLoading, setPermanentDeleteLoading] = useState(false);
-  const [deleteFormError, setDeleteFormError] = useState('');
-  const [deleteBlockingReasons, setDeleteBlockingReasons] = useState([]);
-  const deleteResolutionRef = useRef(0);
-  const deleteSubmitLockRef = useRef(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const archiveSubmitLockRef = useRef(false);
 
   // ================= TEAM LEAD STATE =================
   const [teamLeads, setTeamLeads] = useState([]);
@@ -356,7 +325,7 @@ const EmployeeRequests = () => {
     }
   };
 
-  const canDeleteEmployees = (() => {
+  const canArchiveEmployees = (() => {
     try {
       const activeRole = localStorage.getItem('active_role') || localStorage.getItem('user_role');
       if (activeRole) return ['admin', 'hr'].includes(normalizeRole(activeRole));
@@ -372,177 +341,60 @@ const EmployeeRequests = () => {
     }
   })();
 
-  const closeDeleteModal = () => {
-    deleteResolutionRef.current += 1;
-    setDeleteModalEmployee(null);
-    setDeleteConfirmationPhrase('');
-    setDeleteReason(DEFAULT_DELETION_REASON);
-    setDeleteResolutionLoading(false);
-    setPermanentDeleteLoading(false);
-    setDeleteFormError('');
-    setDeleteBlockingReasons([]);
+  const closeArchiveModal = () => {
+    if (archiveLoading) return;
+    setArchiveTarget(null);
+    setArchiveError('');
   };
 
-  const resolveEmployeeDocumentId = async (user) => {
-    const directId = getEmployeeDocumentId(user);
-    if (directId) return directId;
-
-    const response = await api.get('/api/employee/list?includeInactive=true');
-    const employeeList = getEmployeeList(response.data);
-    return findEmployeeDocumentId(user, employeeList);
+  const handleOpenArchiveModal = (user) => {
+    setArchiveTarget({ user, action: isEmployeeArchived(user) ? 'restore' : 'archive' });
+    setArchiveError('');
   };
 
-  const handleOpenDeleteModal = async (user) => {
-    const resolutionId = ++deleteResolutionRef.current;
-    setDeleteModalEmployee({ user, employeeId: '' });
-    setDeleteConfirmationPhrase('');
-    setDeleteReason(DEFAULT_DELETION_REASON);
-    setDeleteFormError('');
-    setDeleteBlockingReasons([]);
-    setDeleteResolutionLoading(true);
+  const handleArchiveAction = async () => {
+    if (archiveSubmitLockRef.current || archiveLoading || !archiveTarget) return;
+    const endpoint = getEmployeeArchiveEndpoint(archiveTarget.user, archiveTarget.action);
+    if (!endpoint) {
+      setArchiveError("Could not read this user's account ID. The request was not changed.");
+      return;
+    }
+
+    archiveSubmitLockRef.current = true;
+    setArchiveLoading(true);
+    setArchiveError('');
     try {
-      const employeeId = await resolveEmployeeDocumentId(user);
-      if (resolutionId !== deleteResolutionRef.current) return;
-      if (!employeeId) {
-        setDeleteFormError('Could not resolve a valid employee record ID. Permanent deletion is unavailable for this row.');
-      }
-      setDeleteModalEmployee({ user, employeeId });
-    } catch (error) {
-      if (resolutionId !== deleteResolutionRef.current) return;
-      setDeleteFormError(error?.response?.data?.message || error.message || 'Unable to load the employee record ID.');
-    } finally {
-      if (resolutionId === deleteResolutionRef.current) setDeleteResolutionLoading(false);
-    }
-  };
-
-  const handlePermanentDelete = async () => {
-    if (deleteSubmitLockRef.current || permanentDeleteLoading) return;
-    const employeeId = String(deleteModalEmployee?.employeeId || '').trim();
-    if (!OBJECT_ID_PATTERN.test(employeeId)) {
-      setDeleteFormError('Invalid employee ID. Permanent deletion cannot be started.');
-      return;
-    }
-    if (deleteConfirmationPhrase !== DELETE_CONFIRMATION_PHRASE) {
-      setDeleteFormError(`Enter the exact confirmation phrase: ${DELETE_CONFIRMATION_PHRASE}`);
-      return;
-    }
-    if (!deleteReason.trim()) {
-      setDeleteFormError('Deletion reason is required.');
-      return;
-    }
-
-    const token = getAuthToken();
-    if (!token) {
-      setDeleteFormError('You are not authorized to perform this action. Please sign in again.');
-      showToast('You are not authorized to perform this action. Please sign in again.', 'error');
-      return;
-    }
-
-    deleteSubmitLockRef.current = true;
-    setPermanentDeleteLoading(true);
-    setDeleteFormError('');
-    setDeleteBlockingReasons([]);
-    const headers = {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    };
-    const operationId = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `delete-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const payload = {
-      confirmationPhrase: DELETE_CONFIRMATION_PHRASE,
-      confirmedEmployeeId: employeeId,
-      reason: deleteReason.trim(),
-      operationId,
-    };
-
-    try {
-      const impactResponse = await fetch(
-        `${BASE_URL}/api/employees/${encodeURIComponent(employeeId)}/deletion-impact`,
-        { method: 'GET', headers }
-      );
-      const impactBody = await readResponseBody(impactResponse);
-      if (!impactResponse.ok && impactResponse.status !== 404) {
-        const requestError = new Error(impactBody.message || 'Unable to check employee deletion impact.');
-        requestError.response = { status: impactResponse.status, data: impactBody };
-        throw requestError;
-      }
-      if (impactResponse.ok) {
-        const impactData = impactBody?.data || impactBody || {};
-        const impactReasons = getBlockingReasonMessages(impactData.blockingReasons);
-        if (impactReasons.length > 0) {
-          setDeleteBlockingReasons(impactReasons);
-          setDeleteFormError('This employee cannot be permanently deleted because of the following blockers.');
-          return;
-        }
-        if (impactData.canDelete !== true) {
-          setDeleteFormError('The backend did not confirm that this employee can be deleted.');
-          return;
-        }
+      const response = await api.patch(endpoint);
+      const responseData = response.data || {};
+      if (responseData.success !== true) {
+        throw new Error(responseData.message || `Failed to ${archiveTarget.action} employee.`);
       }
 
-      const deleteResponse = await fetch(
-        `${BASE_URL}/api/employees/${encodeURIComponent(employeeId)}`,
-        {
-          method: 'DELETE',
-          headers,
-          body: JSON.stringify(payload),
-        }
-      );
-      const deleteBody = await readResponseBody(deleteResponse);
-      if (!deleteResponse.ok) {
-        const requestError = new Error(deleteBody.message || 'Permanent deletion failed.');
-        requestError.response = { status: deleteResponse.status, data: deleteBody };
-        throw requestError;
-      }
-      const deleteResult = deleteBody?.data || deleteBody;
-      if (deleteResult?.success === false) {
-        throw new Error(deleteResult?.message || 'Permanent deletion failed.');
+      const targetUserId = String(archiveTarget.user._id).trim();
+      if (archiveTarget.action === 'archive') {
+        setUsers((currentUsers) => currentUsers.filter((user) => String(user?._id || '').trim() !== targetUserId));
+        if (String(selectedUser?._id || '').trim() === targetUserId) setSelectedUser(null);
       }
 
-      const deletedUser = deleteModalEmployee.user;
       usersFetchSequenceRef.current += 1;
       clearApiCache();
       await fetchUsers(true);
-      const deletedUserId = String(getUserIdentifier(deletedUser, 0)).trim().toLowerCase();
-      const deletedEmail = String(deletedUser?.email || '').trim().toLowerCase();
-      setUsers((currentUsers) => currentUsers.filter((user) => {
-        const userId = String(getUserIdentifier(user, 0)).trim().toLowerCase();
-        const userEmployeeId = getEmployeeDocumentId(user).toLowerCase();
-        const userEmail = String(user?.email || '').trim().toLowerCase();
-        return userId !== deletedUserId &&
-          userEmployeeId !== employeeId.toLowerCase() &&
-          !(deletedEmail && userEmail === deletedEmail);
-      }));
+      if (archiveTarget.action === 'archive') {
+        setUsers((currentUsers) => currentUsers.filter((user) => String(user?._id || '').trim() !== targetUserId));
+      }
       window.dispatchEvent(new CustomEvent('kt_employee_requests_updated'));
-      closeDeleteModal();
-      showToast('Employee permanently deleted successfully.', 'success');
-    } catch (error) {
-      const status = error?.response?.status;
-      const responseData = error?.response?.data || {};
-      const blockingReasons = getBlockingReasonMessages(
-        responseData.blockingReasons || responseData.data?.blockingReasons
-      );
-      if (blockingReasons.length > 0) setDeleteBlockingReasons(blockingReasons);
-      const message = status === 401 || status === 403
-        ? 'You are not authorized to permanently delete this employee.'
-        : status === 404
-          ? 'The backend permanent-delete endpoint was not found. The employee was not deleted. Verify DELETE /api/employees/{id} is available.'
-        : status === 409
-          ? (blockingReasons.length
-            ? 'Permanent deletion was blocked by the backend.'
-            : responseData.message || 'Permanent deletion was blocked by the backend.')
-          : responseData.message || error.message || 'Permanent deletion failed. Please try again.';
-      setDeleteFormError(message);
+      setArchiveTarget(null);
       showToast(
-        status === 404
-          ? 'The employee was not deleted because the permanent-delete endpoint was not found.'
-          : message,
-        'error'
+        responseData.message || `Employee ${archiveTarget.action === 'archive' ? 'archived' : 'restored'} successfully.`,
+        'success'
       );
+    } catch (error) {
+      const message = error?.response?.data?.message || error.message || `Failed to ${archiveTarget.action} employee.`;
+      setArchiveError(message);
+      showToast(message, 'error');
     } finally {
-      deleteSubmitLockRef.current = false;
-      setPermanentDeleteLoading(false);
+      archiveSubmitLockRef.current = false;
+      setArchiveLoading(false);
     }
   };
 
@@ -2299,7 +2151,7 @@ const EmployeeRequests = () => {
       String(user?.email || '').toLowerCase().includes(term) ||
       String(user?.department || '').toLowerCase().includes(term) ||
       String(user?.role || '').toLowerCase().includes(term) ||
-      String(user?.requestId || user?.uniqueID || user?._id || user?.id || '').toLowerCase().includes(term);
+      String(user?.requestId || user?.uniqueID || '').toLowerCase().includes(term);
 
     const requestDateValue = user?.createdAt || user?.requestedAt || user?.date;
     const requestDate = requestDateValue ? new Date(requestDateValue) : null;
@@ -2327,9 +2179,8 @@ const EmployeeRequests = () => {
     const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const rows = [
       ['Request ID', 'Employee Name', 'Email', 'Role', 'Department', 'Request Date', 'Status'],
-      ...filteredUsers.map((user, index) => {
-        const recordId = getUserIdentifier(user, index);
-        const requestId = user.requestId || `REQ-${String(recordId).slice(-6).toUpperCase()}`;
+      ...filteredUsers.map((user) => {
+        const requestId = getDisplayEmployeeRequestId(user);
         const requestDate = user.createdAt || user.requestedAt || user.date;
         return [
           requestId,
@@ -2354,9 +2205,7 @@ const EmployeeRequests = () => {
   const selectedUserStatus = selectedUser ? getStatusBadge(selectedUser) : null;
   const SelectedUserStatusIcon = selectedUserStatus?.icon;
   const selectedUserApproved = selectedUser ? isUserApproved(selectedUser) : false;
-  const selectedUserRequestId = selectedUser
-    ? selectedUser.requestId || `REQ-${String(getUserIdentifier(selectedUser, 0)).slice(-6).toUpperCase()}`
-    : '';
+  const selectedUserRequestId = selectedUser ? getDisplayEmployeeRequestId(selectedUser) : '';
   const selectedUserRequestDate = selectedUser?.createdAt || selectedUser?.requestedAt || selectedUser?.date;
 
   return (
@@ -2822,7 +2671,7 @@ const EmployeeRequests = () => {
                   const userId = getUserIdentifier(user, index);
                   const name = user?.name || user?.fullName || 'No Name';
                   const requestDate = user?.createdAt || user?.requestedAt || user?.date;
-                  const requestId = user?.requestId || `REQ-${String(userId).slice(-6).toUpperCase()}`;
+                  const requestId = getDisplayEmployeeRequestId(user);
                   const status = getStatusBadge(user);
                   const StatusIcon = status.icon;
                   const isApproved = isUserApproved(user);
@@ -2833,7 +2682,7 @@ const EmployeeRequests = () => {
                   return (
                     <tr key={userId} className="transition-colors hover:bg-slate-50/80">
                       <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-semibold text-sky-700">
-                        {requestId}
+                        {requestId || '—'}
                       </td>
                       <td className="px-4 py-3.5">
                         <button
@@ -2879,16 +2728,20 @@ const EmployeeRequests = () => {
                           >
                             View
                           </button>
-                          {canDeleteEmployees && (
+                          {canArchiveEmployees && (
                             <button
                               type="button"
-                              title={`Permanently delete ${name}`}
-                              aria-label={`Permanently delete ${name}`}
-                              disabled={permanentDeleteLoading}
-                              onClick={() => handleOpenDeleteModal(user)}
-                              className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 hover:text-rose-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+                              title={`${isEmployeeArchived(user) ? 'Restore' : 'Archive'} ${name}`}
+                              aria-label={`${isEmployeeArchived(user) ? 'Restore' : 'Archive'} ${name}`}
+                              disabled={archiveLoading}
+                              onClick={() => handleOpenArchiveModal(user)}
+                              className={`rounded-lg border p-2 transition focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                                isEmployeeArchived(user)
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-900 focus-visible:ring-emerald-500'
+                                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-300 hover:bg-amber-100 hover:text-amber-900 focus-visible:ring-amber-500'
+                              }`}
                             >
-                              <Trash2 size={15} />
+                              {isEmployeeArchived(user) ? <RotateCcw size={15} /> : <Archive size={15} />}
                             </button>
                           )}
                           <div className="relative">
@@ -3775,41 +3628,51 @@ const EmployeeRequests = () => {
       )}
       </>
       )}
-      {deleteModalEmployee && (
+      {archiveTarget && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm"
           onClick={() => {
-            if (!permanentDeleteLoading) closeDeleteModal();
+            if (!archiveLoading) closeArchiveModal();
           }}
         >
           <form
             role="dialog"
             aria-modal="true"
-            aria-labelledby="permanent-delete-title"
+            aria-labelledby="employee-archive-title"
             onSubmit={(event) => {
               event.preventDefault();
-              handlePermanentDelete();
+              handleArchiveAction();
             }}
             onClick={(event) => event.stopPropagation()}
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-rose-200 bg-white shadow-2xl"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
-            <div className="flex items-start gap-3 border-b border-rose-100 bg-rose-50 px-5 py-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
-                <Trash2 size={19} />
+            <div className={`flex items-start gap-3 border-b px-5 py-4 ${
+              archiveTarget.action === 'archive'
+                ? 'border-amber-100 bg-amber-50'
+                : 'border-emerald-100 bg-emerald-50'
+            }`}>
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                archiveTarget.action === 'archive'
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}>
+                {archiveTarget.action === 'archive' ? <Archive size={19} /> : <RotateCcw size={19} />}
               </span>
               <div className="min-w-0 flex-1">
-                <h2 id="permanent-delete-title" className="text-base font-bold text-rose-950">
-                  Permanently delete employee
+                <h2 id="employee-archive-title" className="text-base font-bold text-slate-950">
+                  {archiveTarget.action === 'archive' ? 'Archive employee?' : 'Restore employee?'}
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-rose-800">
-                  This action cannot be undone. Confirm the employee ID and provide the required details.
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  {archiveTarget.action === 'archive'
+                    ? 'This employee will be removed from the active request list. You can restore them later.'
+                    : 'This employee will be restored to the active request list.'}
                 </p>
               </div>
               <button
                 type="button"
-                aria-label="Close permanent delete dialog"
-                disabled={permanentDeleteLoading}
-                onClick={closeDeleteModal}
+                aria-label="Close archive confirmation"
+                disabled={archiveLoading}
+                onClick={closeArchiveModal}
                 className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-800 disabled:opacity-50"
               >
                 <X size={18} />
@@ -3818,58 +3681,14 @@ const EmployeeRequests = () => {
 
             <div className="space-y-4 p-5">
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Confirmed Employee ID</p>
-                <p className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">
-                  {deleteResolutionLoading
-                    ? 'Resolving employee record…'
-                    : deleteModalEmployee.employeeId || 'Employee ID unavailable'}
+                <p className="text-sm font-semibold text-slate-900">
+                  {archiveTarget.user?.name || archiveTarget.user?.fullName || 'Employee'}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {deleteModalEmployee.user?.name || deleteModalEmployee.user?.fullName || 'Employee'}
-                </p>
+                <p className="mt-1 text-xs text-slate-500">{archiveTarget.user?.email || ''}</p>
               </div>
-
-              <label className="block">
-                <span className="mb-1.5 block text-sm font-semibold text-slate-800">Confirmation phrase</span>
-                <input
-                  type="text"
-                  autoComplete="off"
-                  value={deleteConfirmationPhrase}
-                  onChange={(event) => {
-                    setDeleteConfirmationPhrase(event.target.value);
-                    setDeleteFormError('');
-                  }}
-                  placeholder={DELETE_CONFIRMATION_PHRASE}
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3.5 text-sm text-slate-900 outline-none transition focus:border-rose-500 focus:ring-4 focus:ring-rose-500/10"
-                  aria-describedby="permanent-delete-phrase-hint"
-                />
-                <span id="permanent-delete-phrase-hint" className="mt-1 block text-xs text-slate-500">
-                  Enter exactly: <span className="font-mono font-bold text-rose-700">{DELETE_CONFIRMATION_PHRASE}</span>
-                </span>
-              </label>
-
-              <label className="block">
-                <span className="mb-1.5 block text-sm font-semibold text-slate-800">Deletion reason</span>
-                <textarea
-                  value={deleteReason}
-                  onChange={(event) => {
-                    setDeleteReason(event.target.value);
-                    setDeleteFormError('');
-                  }}
-                  rows={3}
-                  className="w-full resize-y rounded-xl border border-slate-300 px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-rose-500 focus:ring-4 focus:ring-rose-500/10"
-                  placeholder="Enter the reason for deleting this employee record"
-                />
-              </label>
-
-              {deleteFormError && (
+              {archiveError && (
                 <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-800">
-                  <p className="font-semibold">{deleteFormError}</p>
-                  {deleteBlockingReasons.length > 0 && (
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-relaxed">
-                      {deleteBlockingReasons.map((reason, index) => <li key={`${index}-${reason}`}>{reason}</li>)}
-                    </ul>
-                  )}
+                  {archiveError}
                 </div>
               )}
             </div>
@@ -3877,25 +3696,27 @@ const EmployeeRequests = () => {
             <div className="flex flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                disabled={permanentDeleteLoading}
-                onClick={closeDeleteModal}
+                disabled={archiveLoading}
+                onClick={closeArchiveModal}
                 className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={
-                  deleteResolutionLoading ||
-                  permanentDeleteLoading ||
-                  !OBJECT_ID_PATTERN.test(String(deleteModalEmployee.employeeId || '').trim()) ||
-                  deleteConfirmationPhrase !== DELETE_CONFIRMATION_PHRASE ||
-                  !deleteReason.trim()
-                }
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 text-sm font-bold text-white transition hover:bg-rose-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={archiveLoading}
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  archiveTarget.action === 'archive'
+                    ? 'bg-amber-700 hover:bg-amber-800 focus-visible:ring-amber-500'
+                    : 'bg-emerald-700 hover:bg-emerald-800 focus-visible:ring-emerald-500'
+                }`}
               >
-                {permanentDeleteLoading ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                {permanentDeleteLoading ? 'Checking and deleting…' : 'Permanent Delete'}
+                {archiveLoading
+                  ? <Loader2 size={16} className="animate-spin" />
+                  : archiveTarget.action === 'archive' ? <Archive size={16} /> : <RotateCcw size={16} />}
+                {archiveLoading
+                  ? `${archiveTarget.action === 'archive' ? 'Archiving' : 'Restoring'}…`
+                  : archiveTarget.action === 'archive' ? 'Archive' : 'Restore'}
               </button>
             </div>
           </form>
