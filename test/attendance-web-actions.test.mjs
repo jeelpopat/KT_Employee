@@ -33,7 +33,7 @@ for (const [index, request] of requests.entries()) {
   assert.equal('latitude' in body, false);
   assert.equal('longitude' in body, false);
   assert.equal('accuracy' in body, false);
-  assert.deepEqual(body, index === 0 ? { approvalRequired: true } : {});
+  assert.deepEqual(body, {});
 }
 
 await getTodayAttendance();
@@ -61,4 +61,4 @@ assert.equal(pendingCountRequest.url, '/api/attendance/pending');
 assert.deepEqual(pendingCountRequest.params, { status: 'all', date: '2026-12-24' });
 await assert.rejects(getPendingAttendanceCountForDate('not-a-date'), /Invalid attendance request date/);
 
-console.log('Web check-in requests require approval; web attendance requests omit GPS data.');
+console.log('Web check-in requests let the backend decide approval; web attendance requests omit GPS data.');

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   isAttendanceApprovalPending,
-  isAttendanceRequestPending
+  isAttendanceRequestPending,
+  isCheckInResponseApproved
 } from '../src/utils/attendanceApproval.js';
 
 assert.equal(
@@ -61,6 +62,28 @@ assert.equal(
   }),
   false,
   'An explicit server approval clears stale local pending state.'
+);
+
+assert.equal(
+  isCheckInResponseApproved({
+    data: { approvalStatus: 'approved', checkInTime: '09:55' }
+  }),
+  true,
+  'An explicit approved check-in response is recognized as approved.'
+);
+assert.equal(
+  isCheckInResponseApproved({
+    data: { status: 'present', autoApproved: true, checkInTime: '09:55' }
+  }),
+  true,
+  'An auto-approved on-time check-in is recognized as approved.'
+);
+assert.equal(
+  isCheckInResponseApproved({
+    data: { approvalStatus: 'pending', status: 'late', checkInTime: '10:11' }
+  }),
+  false,
+  'A late check-in with pending approval remains pending.'
 );
 
 console.log('Attendance approval requires check-in activity.');

@@ -145,7 +145,7 @@ export const getPendingAttendanceCountForDate = async (date) => {
 export const checkIn = () => api({
   method: 'post',
   url: '/api/attendance/check-in',
-  data: { approvalRequired: true },
+  data: {},
   headers: { 'x-client-platform': 'web' }
 });
 export const breakIn = () => attendanceRequest('post', '/api/attendance/break/start');

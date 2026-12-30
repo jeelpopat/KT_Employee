@@ -35,7 +35,8 @@ import {
 import { filterOutFinanceUsers, filterOutUnknownUsers } from '../../utils/roleFilters.js';
 import {
   isAttendanceApprovalPending,
-  isAttendanceRequestPending
+  isAttendanceRequestPending,
+  isCheckInResponseApproved
 } from '../../utils/attendanceApproval.js';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 import { filterAndSortAnnouncements, getNextAnnouncementExpiry } from '../../utils/announcementUtils.js';
@@ -1612,12 +1613,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
         const attStat = String(attObj?.status || resData?.status || '').toLowerCase().trim();
         const attAdmin = String(attObj?.adminStatus || resData?.adminStatus || '').toLowerCase().trim();
 
-        const isExplicitlyApproved = Boolean(
-          attObj?.isApproved === true ||
-          attApprv === 'approved' ||
-          attStat === 'approved' ||
-          attAdmin === 'approved'
-        );
+        const isExplicitlyApproved = isCheckInResponseApproved(resData);
 
         const isExplicitlyRejected = Boolean(
           attObj?.isRejected === true ||
