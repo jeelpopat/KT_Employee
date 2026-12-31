@@ -338,6 +338,25 @@ const getEmployeeRole = (employee, leave) => {
   );
 };
 
+const getLeaveDateKey = (value) => {
+  if (!value) return "";
+
+  const raw = String(value).trim();
+  const dateOnly = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (dateOnly) return dateOnly[1];
+
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const getEmployeeFilterValue = (request) =>
+  String(request.employeeId || getEmployeeId(request.employee) || request.name || "").trim();
+
 // ============================================================
 // COMPONENT
 // ============================================================
@@ -475,6 +494,9 @@ export default function LeaveRequest() {
   const [filterTypes, setFilterTypes] = useState([]);
   const [filterStatuses, setFilterStatuses] = useState([]);
   const [filterApprovers, setFilterApprovers] = useState([]);
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
+  const [filterEmployee, setFilterEmployee] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const filterDropdownRef = useRef(null);
 
@@ -1498,8 +1520,23 @@ export default function LeaveRequest() {
   const filteredRequests = useMemo(() => {
     const search =
       searchTerm.trim().toLowerCase();
+    const today = getLeaveDateKey(new Date());
+    const hasDateRange = Boolean(filterStartDate || filterEndDate);
+    const isDateRangeValid = !filterStartDate || !filterEndDate || filterStartDate <= filterEndDate;
 
     return requests.filter((request) => {
+      const startDate = getLeaveDateKey(request.startDate);
+      const endDate = getLeaveDateKey(request.endDate || request.startDate);
+      const isCurrentOrUpcoming = hasDateRange || request.dateIssue || !endDate || endDate >= today;
+      const matchesDate = !hasDateRange || (
+        isDateRangeValid &&
+        !request.dateIssue &&
+        startDate &&
+        endDate &&
+        (!filterStartDate || endDate >= filterStartDate) &&
+        (!filterEndDate || startDate <= filterEndDate)
+      );
+
       const name =
         request.name?.toLowerCase() || "";
 
@@ -1540,8 +1577,13 @@ export default function LeaveRequest() {
         filterApprovers.some((approver) =>
           ["Approved", "Rejected"].includes(normalizeStatus(approvalStageStatuses[approver]))
         );
+      const matchesEmployee =
+        !filterEmployee || getEmployeeFilterValue(request) === filterEmployee;
 
       return (
+        isCurrentOrUpcoming &&
+        matchesDate &&
+        matchesEmployee &&
         matchesSearch &&
         matchesType &&
         matchesStatus &&
@@ -1554,7 +1596,47 @@ export default function LeaveRequest() {
     filterTypes,
     filterStatuses,
     filterApprovers,
+    filterStartDate,
+    filterEndDate,
+    filterEmployee,
   ]);
+
+  const availableEmployees = useMemo(() => {
+    const employees = new Map();
+    requests.forEach((request) => {
+      const value = getEmployeeFilterValue(request);
+      if (value && !employees.has(value)) {
+        employees.set(value, { value, name: request.name || "Unknown Employee" });
+      }
+    });
+    return [...employees.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [requests]);
+
+  const totalLeaveDays = useMemo(() => {
+    const today = getLeaveDateKey(new Date());
+    const hasDateRange = Boolean(filterStartDate || filterEndDate);
+
+    return filteredRequests.reduce((total, request) => {
+      if (request.dateIssue) return total;
+
+      const leaveStart = getLeaveDateKey(request.startDate);
+      const leaveEnd = getLeaveDateKey(request.endDate || request.startDate);
+      if (!leaveStart || !leaveEnd) return total;
+
+      const rangeStart = hasDateRange
+        ? (filterStartDate && filterStartDate > leaveStart ? filterStartDate : leaveStart)
+        : (today > leaveStart ? today : leaveStart);
+      const rangeEnd = filterEndDate && filterEndDate < leaveEnd ? filterEndDate : leaveEnd;
+      if (rangeStart > rangeEnd) return total;
+
+      return total + calculateLeaveDays(
+        rangeStart,
+        rangeEnd,
+        holidayDatesRef.current,
+        request.isHalfDay
+      );
+    }, 0);
+  }, [filteredRequests, filterStartDate, filterEndDate]);
 
   const availableLeaveTypes = useMemo(
     () => [...new Set(requests.map((request) => normalizeLeaveType(request.leaveType)).filter(Boolean))].sort(),
@@ -1888,10 +1970,15 @@ export default function LeaveRequest() {
           )}
 
           {/* Total Count Badge */}
-          <div className="h-9 bg-white border border-slate-300 rounded-md px-3 sm:px-3.5 shadow-2xs text-xs font-medium flex items-center select-none font-poppins text-slate-600 gap-1.5">
+          <div className="min-h-9 bg-white border border-slate-300 rounded-md px-3 sm:px-3.5 py-1.5 shadow-2xs text-xs font-medium flex items-center select-none font-poppins text-slate-600 gap-1.5">
             <Users size={14} className="text-slate-600 shrink-0" />
-            <span>Total:</span>
-            <span className="font-bold text-slate-900">{requests.length}</span>
+            <span>Leaves:</span>
+            <span className="font-bold text-slate-900">{filteredRequests.length}</span>
+            <span className="text-slate-300">|</span>
+            <span>Days:</span>
+            <span className="font-bold text-slate-900">
+              {Number.isInteger(totalLeaveDays) ? totalLeaveDays : totalLeaveDays.toFixed(1)}
+            </span>
           </div>
 
           {/* Refresh Button */}
@@ -1975,8 +2062,8 @@ export default function LeaveRequest() {
         {/* ==================================================
               SEARCH & FILTERS TOOLBAR
           ================================================== */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-poppins">
-          <div className="relative flex-1">
+        <div className="grid grid-cols-1 items-end gap-3 font-poppins xl:grid-cols-[minmax(220px,1fr)_auto_190px_auto]">
+          <div className="relative min-w-0">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
@@ -1997,7 +2084,64 @@ export default function LeaveRequest() {
             )}
           </div>
 
-          <div className="relative" ref={filterDropdownRef}>
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:gap-2">
+            <div className="flex flex-col gap-1">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex min-w-0 flex-col gap-1 text-[10px] font-medium text-slate-500">
+                  <span>From date</span>
+                  <span>
+                    <input
+                      type="date"
+                      value={filterStartDate}
+                      max={filterEndDate || undefined}
+                      onChange={(event) => setFilterStartDate(event.target.value)}
+                      aria-label="Filter leaves from date"
+                      className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#034665] focus:outline-none focus:ring-2 focus:ring-[#034665]/20 font-poppins sm:w-[158px] sm:px-2.5 sm:text-sm"
+                    />
+                  </span>
+                </label>
+                <label className="flex min-w-0 flex-col gap-1 text-[10px] font-medium text-slate-500">
+                  <span>To date</span>
+                  <span>
+                    <input
+                      type="date"
+                      value={filterEndDate}
+                      min={filterStartDate || undefined}
+                      onChange={(event) => setFilterEndDate(event.target.value)}
+                      aria-label="Filter leaves to date"
+                      className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#034665] focus:outline-none focus:ring-2 focus:ring-[#034665]/20 font-poppins sm:w-[158px] sm:px-2.5 sm:text-sm"
+                    />
+                  </span>
+                </label>
+              </div>
+              {filterStartDate && filterEndDate && filterStartDate > filterEndDate && (
+                <span className="text-[11px] text-rose-600">From date must be on or before To date.</span>
+              )}
+            </div>
+
+            <label className="relative flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+              <span>Employee</span>
+              <span className="relative">
+                <Users className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <select
+                  value={filterEmployee}
+                  onChange={(event) => setFilterEmployee(event.target.value)}
+                  aria-label="Filter leaves by employee"
+                  className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-xs text-slate-700 focus:border-[#034665] focus:outline-none focus:ring-2 focus:ring-[#034665]/20 font-poppins sm:w-[190px] sm:text-sm"
+                >
+                  <option value="">All Employees</option>
+                  {availableEmployees.map((employee) => (
+                    <option key={employee.value} value={employee.value}>
+                      {employee.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </span>
+            </label>
+          </div>
+
+          <div className="relative justify-self-start xl:justify-self-end" ref={filterDropdownRef}>
             <button
               type="button"
               aria-expanded={showFilters}
@@ -2007,7 +2151,7 @@ export default function LeaveRequest() {
             >
               <Filter className="w-3.5 h-3.5 text-slate-500" />
               <span>Filters</span>
-              {(filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0) && (
+              {(filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0 || filterStartDate || filterEndDate || filterEmployee) && (
                 <span className="w-2 h-2 rounded-full bg-[#034665]" />
               )}
               <ChevronDown
@@ -2176,13 +2320,13 @@ export default function LeaveRequest() {
               <Calendar className="w-7 h-7" />
             </div>
             <h3 className="text-base font-bold text-slate-800 font-poppins">
-              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0
+              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0 || filterStartDate || filterEndDate || filterEmployee
                 ? "No Results Found"
                 : "No Leave Requests"}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 mt-1 font-poppins">
-              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0
-                ? "Try adjusting your search keywords, leave type, status, or role filters."
+              {searchTerm || filterTypes.length > 0 || filterStatuses.length > 0 || filterApprovers.length > 0 || filterStartDate || filterEndDate || filterEmployee
+                ? "Try adjusting your search, date range, employee, leave type, or status filters."
                 : "Leave applications submitted by team members will appear here."}
             </p>
           </div>
