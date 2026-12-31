@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { BASE_URL } from './config.js';
 import { isTokenExpired } from '../utils/auth.js';
+import { filterInactiveEmployeeDirectoryResponse } from '../utils/roleFilters.js';
 export { BASE_URL, API_BASE_URL, getApiUrl } from './config.js';
 
 // In-memory cache store: Map<cacheKey, { data, status, statusText, headers, expiresAt }>
@@ -222,7 +223,18 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const url = response.config?.url || '';
+    const isEmployeeDirectoryRequest =
+      /\/api\/users\/all(?:[?#]|$)/i.test(url) ||
+      /\/api\/employee\/list(?:[?#]|$)/i.test(url);
+
+    if (isEmployeeDirectoryRequest && response.config?.includeInactiveEmployees !== true) {
+      response.data = filterInactiveEmployeeDirectoryResponse(response.data);
+    }
+
+    return response;
+  },
   (error) => {
     const token = (() => {
       try {

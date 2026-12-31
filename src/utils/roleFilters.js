@@ -371,29 +371,45 @@ export const filterOutUnknownUsers = (list) => {
 export const isUserActive = (entity) => {
   if (!entity) return false;
 
-  const candidates = [
-    entity,
-    entity.user,
-    entity.employee,
-    entity.profile,
-    entity.userId,
-    entity.employeeId,
-    entity.userID,
-    entity.employeeID,
-  ].filter(Boolean);
+  const candidates = [];
+  const pending = [entity];
+  while (pending.length > 0) {
+    const candidate = pending.shift();
+    if (!candidate || typeof candidate !== 'object' || candidates.includes(candidate)) continue;
+    candidates.push(candidate);
+    [
+      'user',
+      'employee',
+      'profile',
+      'employeeRecord',
+      'userId',
+      'employeeId',
+      'userID',
+      'employeeID',
+      'assignedEmployee',
+    ].forEach((field) => {
+      if (candidate[field] && typeof candidate[field] === 'object') {
+        pending.push(candidate[field]);
+      }
+    });
+  }
 
   for (const candidate of candidates) {
-    if (candidate && typeof candidate === 'object') {
-      if (typeof candidate.isActive === 'boolean') {
-        return candidate.isActive !== false;
-      }
+    if (typeof candidate.isActive === 'boolean') {
+      if (candidate.isActive === false) return false;
+    }
+    if (
+      candidate.isArchived === true ||
+      candidate.archived === true ||
+      Boolean(candidate.archivedAt)
+    ) {
+      return false;
+    }
 
-      const statusField = candidate.employeeStatus || candidate.employmentStatus || candidate.status;
-      if (statusField != null) {
-        const normalized = String(statusField).trim().toLowerCase();
-        if (['active', 'enabled', 'working', 'present'].includes(normalized)) return true;
-        if (['inactive', 'inactive employee', 'disabled', 'terminated', 'deactivated', 'blocked'].includes(normalized)) return false;
-      }
+    for (const statusField of [candidate.employeeStatus, candidate.employmentStatus, candidate.status]) {
+      if (statusField == null) continue;
+      const normalized = String(statusField).trim().toLowerCase();
+      if (['inactive', 'inactive employee', 'disabled', 'terminated', 'deactivated', 'blocked', 'archived'].includes(normalized)) return false;
     }
   }
 
@@ -403,6 +419,20 @@ export const isUserActive = (entity) => {
 export const filterOutInactiveUsers = (list) => {
   if (!Array.isArray(list)) return [];
   return list.filter((item) => isUserActive(item));
+};
+
+export const filterInactiveEmployeeDirectoryResponse = (payload) => {
+  if (Array.isArray(payload)) return filterOutInactiveUsers(payload);
+  if (!payload || typeof payload !== 'object') return payload;
+
+  return Object.fromEntries(
+    Object.entries(payload).map(([key, value]) => [
+      key,
+      Array.isArray(value)
+        ? filterOutInactiveUsers(value)
+        : filterInactiveEmployeeDirectoryResponse(value),
+    ])
+  );
 };
 
 /**

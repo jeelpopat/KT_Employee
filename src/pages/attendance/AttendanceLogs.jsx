@@ -38,7 +38,8 @@ import {
 import {
   isFinanceOrExcludedUser,
   isUnknownEmployeeOrUser,
-  filterOutUnknownUsers
+  filterOutUnknownUsers,
+  filterOutInactiveUsers
 } from '../../utils/roleFilters';
 import { showToast } from '../../components/common/Toast';
 import { useApp } from '../../context/AppContext';
@@ -1598,7 +1599,7 @@ export default function AttendanceLogs() {
         const usersRes = await fetch(usersUrl, { method: 'GET', headers });
         if (usersRes.ok) {
           const usersData = await usersRes.json();
-          const usersList = usersData.users || usersData.data || [];
+          const usersList = filterOutInactiveUsers(usersData.users || usersData.data || []);
           const validUsers = usersList.filter((user) => user && user._id && !isFinanceOrExcludedUser(user) && !isUnknownEmployeeOrUser(user));
           setAllStaffUsers(validUsers);
           usersList.forEach((user) => {

@@ -21,7 +21,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import Modal from "../../components/common/Modal";
-import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
+import { filterOutInactiveUsers, isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
 import {
   classifyCheckInTimeWithDefaults,
   DEFAULT_ATTENDANCE_RULES,
@@ -902,7 +902,7 @@ export default function CheckInRequest() {
         const uRes = await fetch(`${BASE_URL}/api/users/all`, { headers });
         if (uRes.ok) {
           const uData = await uRes.json();
-          const list = uData?.users || uData?.data || (Array.isArray(uData) ? uData : []);
+          const list = filterOutInactiveUsers(uData?.users || uData?.data || (Array.isArray(uData) ? uData : []));
 
           if (isMounted && Array.isArray(list)) {
             setAllUsers(list);
@@ -1224,7 +1224,7 @@ export default function CheckInRequest() {
             });
             if (uRes.ok) {
               const uData = await uRes.json();
-              const list = uData?.users || uData?.data || (Array.isArray(uData) ? uData : []);
+              const list = filterOutInactiveUsers(uData?.users || uData?.data || (Array.isArray(uData) ? uData : []));
               if (Array.isArray(list)) setAllUsers(list);
               let currentEmail = null;
               try {

@@ -23,7 +23,7 @@ import {
   Plus,
   CheckCircle2,
 } from "lucide-react";
-import { isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
+import { filterOutInactiveUsers, isFinanceOrExcludedUser, isUnknownEmployeeOrUser } from "../../utils/roleFilters";
 import { EmployeeAvatar } from "../../components/common/EmployeeAvatar.jsx";
 import {
   getLoggedInUserIdentifiers,
@@ -653,7 +653,9 @@ export default function LeaveRequest() {
       let uMap = {};
       const empDirectory = [];
       if (uRes.status === "fulfilled" && uRes.value) {
-        const rawUsers = uRes.value?.users || uRes.value?.data || (Array.isArray(uRes.value) ? uRes.value : []);
+        const rawUsers = filterOutInactiveUsers(
+          uRes.value?.users || uRes.value?.data || (Array.isArray(uRes.value) ? uRes.value : [])
+        );
         if (Array.isArray(rawUsers)) {
           rawUsers.forEach(u => {
             [
@@ -692,7 +694,7 @@ export default function LeaveRequest() {
         if (empListRes.ok) {
           const empListData = await empListRes.json();
           const emps = empListData?.employees || empListData?.data || [];
-          emps.forEach(emp => {
+          filterOutInactiveUsers(emps).forEach(emp => {
             if (!emp || isFinanceOrExcludedUser(emp) || isUnknownEmployeeOrUser(emp)) return;
             const empId = emp.userID || emp.userId || emp._id;
             const empName = `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || emp.name;

@@ -274,7 +274,7 @@ const EmployeeRequests = () => {
       let userList = [];
       const freshUrl = `${BASE_URL}/api/users/all?_t=${Date.now()}`;
       try {
-        const res = await api.get(`/api/users/all?_t=${Date.now()}`);
+        const res = await api.get(`/api/users/all?_t=${Date.now()}`, { includeInactiveEmployees: true });
         userList = Array.isArray(res.data) ? res.data : res.data?.users || res.data?.data || [];
       } catch {
         // Fallback to direct fetch
@@ -1305,7 +1305,7 @@ const EmployeeRequests = () => {
           getEmployeeRecordId(resData?.data) ||
           getEmployeeRecordId(resData);
         if (!employeeRecordId) {
-          const employeeResponse = await api.get('/api/employee/list');
+          const employeeResponse = await api.get('/api/employee/list', { includeInactiveEmployees: true });
           const employeeList = employeeResponse.data?.data ||
             employeeResponse.data?.employees ||
             employeeResponse.data?.employeesList ||
@@ -1440,7 +1440,7 @@ const EmployeeRequests = () => {
           // Also check live /api/employee/list for the newly created employee record
           let freshEmployeeId = null;
           try {
-            const empListRes = await api.get('/api/employee/list', { headers });
+            const empListRes = await api.get('/api/employee/list', { headers, includeInactiveEmployees: true });
             const empList = empListRes.data?.data || empListRes.data?.employees || (Array.isArray(empListRes.data) ? empListRes.data : []);
             const foundEmp = (Array.isArray(empList) ? empList : []).find(e => {
               if (!e) return false;
@@ -1980,7 +1980,7 @@ const EmployeeRequests = () => {
       let actualEmployeeDocId = explicitEmpDocId;
       if (!actualEmployeeDocId && wasApproved) {
         try {
-          const empListRes = await api.get('/api/employee/list', { headers });
+          const empListRes = await api.get('/api/employee/list', { headers, includeInactiveEmployees: true });
           const empList = empListRes.data?.data || empListRes.data?.employees || (Array.isArray(empListRes.data) ? empListRes.data : []);
           const foundEmp = (Array.isArray(empList) ? empList : []).find(e => {
             if (!e) return false;

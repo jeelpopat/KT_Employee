@@ -24,7 +24,8 @@ import {
   isFinanceOrExcludedUser,
   filterOutFinanceUsers,
   isUnknownEmployeeOrUser,
-  filterOutUnknownUsers
+  filterOutUnknownUsers,
+  filterOutInactiveUsers
 } from "../utils/roleFilters";
 import { useApp, deriveUserRole, getRealAuthUserId } from "../context/AppContext.jsx";
 import { EmployeeAvatar } from "../components/common/EmployeeAvatar.jsx";
@@ -557,7 +558,7 @@ const Performance = () => {
       const empData = empRes.status === "fulfilled" ? empRes.value : {};
       const rawEmps = empData?.employees || empData?.data || empData?.users || (Array.isArray(empData) ? empData : []);
       if (Array.isArray(rawEmps)) {
-        rawEmps.forEach((e) => {
+        filterOutInactiveUsers(rawEmps).forEach((e) => {
           indexUser(e);
         });
       }
@@ -565,7 +566,7 @@ const Performance = () => {
       const userData = usersRes.status === "fulfilled" ? usersRes.value : {};
       const rawUsers = userData?.users || userData?.data || (Array.isArray(userData) ? userData : []);
       if (Array.isArray(rawUsers)) {
-        rawUsers.forEach((u) => {
+        filterOutInactiveUsers(rawUsers).forEach((u) => {
           indexUser(u);
         });
       }
