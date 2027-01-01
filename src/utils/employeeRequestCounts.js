@@ -4,14 +4,18 @@ export const isEmployeeRequestApproved = (user) =>
   String(user?.status || '').trim().toLowerCase() === 'approved';
 
 export const isEmployeeRequestInactive = (user) =>
-  user?.isActive === false ||
-  ['inactive', 'rejected'].includes(String(user?.status || '').trim().toLowerCase()) ||
-  String(user?.employeeStatus || '').trim().toLowerCase() === 'inactive';
+  !['pending', 'rejected'].includes(
+    String(user?.status || '').trim().toLowerCase()
+  ) && (
+    String(user?.status || '').trim().toLowerCase() === 'inactive' ||
+    String(user?.employeeStatus || '').trim().toLowerCase() === 'inactive' ||
+    user?.isActive === false
+  );
 
 export const getEmployeeRequestStatus = (user) => {
-  if (isEmployeeRequestApproved(user)) return 'approved';
   if (String(user?.status || '').trim().toLowerCase() === 'rejected') return 'rejected';
   if (isEmployeeRequestInactive(user)) return 'inactive';
+  if (isEmployeeRequestApproved(user)) return 'approved';
   return 'pending';
 };
 

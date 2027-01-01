@@ -4,6 +4,10 @@ import {
   filterOutInactiveUsers,
   isUserActive,
 } from '../src/utils/roleFilters.js';
+import {
+  getEmployeeRequestCounts,
+  getEmployeeRequestStatus,
+} from '../src/utils/employeeRequestCounts.js';
 
 const activeUser = { _id: 'active-user', isActive: true };
 const inactiveUser = { _id: 'inactive-user', employeeStatus: 'Inactive' };
@@ -44,6 +48,30 @@ assert.deepEqual(
     },
   },
   'nested directory response shape is retained while inactive records are excluded'
+);
+assert.equal(
+  getEmployeeRequestStatus({ isActive: false, isApproved: true, status: 'approved' }),
+  'inactive',
+  'inactive status takes priority over an old approved flag'
+);
+assert.equal(
+  getEmployeeRequestStatus({ isActive: false, status: 'pending' }),
+  'pending',
+  'a pending registration remains pending even if inactive flag is false'
+);
+assert.deepEqual(
+  getEmployeeRequestCounts([
+    activeUser,
+    { ...inactiveUser, isApproved: true },
+  ]),
+  {
+    total: 2,
+    pending: 1,
+    approved: 0,
+    inactive: 1,
+    rejected: 0,
+  },
+  'employee request counts classify revoked approved accounts as inactive'
 );
 
 console.log('Inactive employee directory filtering tests passed.');

@@ -188,7 +188,7 @@ const EmployeeRequests = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
-  const [dateRange, setDateRange] = useState('30d');
+  const [dateRange, setDateRange] = useState('all');
   const [openActionsFor, setOpenActionsFor] = useState(null);
   const [actionsMenuPosition, setActionsMenuPosition] = useState(null);
   const actionsMenuRef = useRef(null);
@@ -272,9 +272,9 @@ const EmployeeRequests = () => {
         setError('');
       }
       let userList = [];
-      const freshUrl = `${BASE_URL}/api/users/all?_t=${Date.now()}`;
+      const freshUrl = `${BASE_URL}/api/users/all?includeInactive=true&_t=${Date.now()}`;
       try {
-        const res = await api.get(`/api/users/all?_t=${Date.now()}`, { includeInactiveEmployees: true });
+        const res = await api.get(`/api/users/all?includeInactive=true&_t=${Date.now()}`, { includeInactiveEmployees: true });
         userList = Array.isArray(res.data) ? res.data : res.data?.users || res.data?.data || [];
       } catch {
         // Fallback to direct fetch
@@ -282,6 +282,116 @@ const EmployeeRequests = () => {
         if (!response.ok) throw new Error('Failed to fetch users');
         const data = await response.json();
         userList = Array.isArray(data) ? data : data?.users || data?.data || [];
+      }
+
+      let employeeList = [];
+      try {
+        const employeeResponse = await api.get('/api/employee/list?includeInactive=true', {
+          includeInactiveEmployees: true,
+          ttl: 0,
+          skipCache: true,
+        });
+        const employeePayload = employeeResponse.data || {};
+        employeeList = Array.isArray(employeePayload)
+          ? employeePayload
+          : employeePayload.employees ||
+            employeePayload.employeesList ||
+            employeePayload.employeeList ||
+            employeePayload.data?.employees ||
+            employeePayload.data?.employeesList ||
+            employeePayload.data?.employeeList ||
+            employeePayload.data ||
+            [];
+        if (!Array.isArray(employeeList)) employeeList = [];
+      } catch (employeeError) {
+        console.warn('Could not load employee records for inactive Employee Requests:', employeeError?.message);
+      }
+
+      if (employeeList.length > 0) {
+        employeeList.forEach((employee) => {
+          if (!employee) return;
+          const linkedUser = employee.user || employee.userId || employee.userID;
+          const linkedUserId = String(
+            typeof linkedUser === 'object'
+              ? linkedUser._id || linkedUser.id || linkedUser.userId || ''
+              : linkedUser || ''
+          ).trim().toLowerCase();
+          const employeeEmail = String(
+            employee.email ||
+            employee.employeeEmail ||
+            (typeof linkedUser === 'object' ? linkedUser.email : '') ||
+            ''
+          ).trim().toLowerCase();
+
+          const matchingIndex = userList.findIndex((user) => {
+            const userId = String(user?._id || user?.id || '').trim().toLowerCase();
+            const userEmail = String(user?.email || '').trim().toLowerCase();
+            return (
+              (linkedUserId && userId && linkedUserId === userId) ||
+              (employeeEmail && userEmail && employeeEmail === userEmail)
+            );
+          });
+
+          const employeeStatus =
+            employee.employeeStatus ||
+            employee.employmentStatus ||
+            employee.status ||
+            (employee.isActive === false ? 'Inactive' : '');
+
+          if (matchingIndex >= 0) {
+            const existingUser = userList[matchingIndex];
+            const existingStatus = String(
+              existingUser.status || existingUser.employeeStatus || ''
+            ).trim();
+            const normalizedExistingStatus = existingStatus.toLowerCase();
+            const shouldUseEmployeeStatus =
+              !existingStatus ||
+              ['active'].includes(normalizedExistingStatus);
+            const mergedStatus = shouldUseEmployeeStatus
+              ? (employeeStatus || existingStatus)
+              : existingStatus;
+            userList[matchingIndex] = {
+              ...existingUser,
+              name: existingUser.name || employee.name || employee.fullName ||
+                `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+              email: existingUser.email || employeeEmail,
+              department: existingUser.department || employee.department || employee.departmentName,
+              designation: existingUser.designation || employee.designation,
+              employeeRecord: employee,
+              employeeStatus:
+                existingUser.employeeStatus ||
+                mergedStatus ||
+                employeeStatus,
+              status:
+                existingUser.status ||
+                mergedStatus ||
+                employeeStatus,
+              isActive:
+                typeof existingUser.isActive === 'boolean'
+                  ? existingUser.isActive
+                  : (typeof employee.isActive === 'boolean' ? employee.isActive : undefined),
+            };
+          } else {
+            const name =
+              employee.name ||
+              employee.fullName ||
+              `${employee.firstName || ''} ${employee.lastName || ''}`.trim();
+            if (name) {
+              userList.push({
+                ...employee,
+                _id:
+                  employee.userId?._id ||
+                  employee.userID?._id ||
+                  employee.user?._id ||
+                  employee._id,
+                name,
+                email: employeeEmail,
+                employeeStatus: employeeStatus || 'Active',
+                employeeRecord: employee,
+              });
+            }
+          }
+        });
       }
 
       const unresolvedRoleIds = [...new Set(userList.flatMap(getRoleIds))];
