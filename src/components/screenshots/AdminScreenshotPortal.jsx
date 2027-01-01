@@ -27,7 +27,6 @@ export const AdminScreenshotPortal = () => {
     setScreenshotConfig,
     attendanceStatus,
     attendanceHistory,
-    checkInTime,
     checkOutTime,
     workSeconds,
     latestScreenshot,
@@ -254,32 +253,17 @@ export const AdminScreenshotPortal = () => {
     return null;
   };
 
-  // Helper to resolve formatted Start Time (never N/A)
+  // Show only a recorded session start; screenshot timestamps are not check-in times.
   const getRecordStartTime = (rec) => {
-    if (!rec) return checkInTime || '10:00:00 AM';
-    if (rec.startTime) {
-      const d = new Date(rec.startTime);
+    const recordedStartTime = rec?.startTime || rec?.sessionStartTime;
+    if (recordedStartTime) {
+      const d = new Date(recordedStartTime);
       if (!isNaN(d.getTime())) {
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       }
-      return String(rec.startTime);
+      return String(recordedStartTime);
     }
-    if (rec.capturedAt) {
-      const d = new Date(rec.capturedAt);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      }
-    }
-    if (rec.createdAt) {
-      const d = new Date(rec.createdAt);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      }
-    }
-    if (rec.captureTime) {
-      return rec.captureTime;
-    }
-    return checkInTime || '10:00:00 AM';
+    return '--:--';
   };
 
   // Helper to resolve formatted End Time
@@ -639,7 +623,6 @@ export const AdminScreenshotPortal = () => {
 
   const hrs = Math.floor(workSeconds / 3600);
   const mins = Math.floor((workSeconds % 3600) / 60);
-  const earliestShotTime = allScreenshots[allScreenshots.length - 1]?.captureTime || checkInTime;
   const latestShotTime = latestScreenshot ? latestScreenshot.captureTime : (allScreenshots[0]?.captureTime || 'N/A');
 
   const copyToClipboard = (text) => {

@@ -492,7 +492,7 @@ export const AppProvider = ({ children }) => {
   const [breakSeconds, setBreakSeconds] = useState(0);
   const [attendanceHistory, setAttendanceHistory] = useState([]);
   const [sessionStartTime, setSessionStartTime] = useState(() => {
-    return localStorage.getItem('kt_session_start_time') || new Date().toISOString();
+    return localStorage.getItem('kt_session_start_time') || null;
   });
   const [sessionEndTime, setSessionEndTime] = useState(() => {
     return localStorage.getItem('kt_session_end_time') || null;
@@ -934,7 +934,7 @@ export const AppProvider = ({ children }) => {
     const effectiveAttId = isValidObjectId(storedAttId) ? storedAttId : null;
 
     // startTime & endTime
-    const currentStartTime = sessionStartTime || (typeof window !== 'undefined' ? localStorage.getItem('kt_session_start_time') : null) || nowObj.toISOString();
+    const currentStartTime = sessionStartTime || (typeof window !== 'undefined' ? localStorage.getItem('kt_session_start_time') : null) || null;
     const currentEndTime = attendanceStatus === 'checked_out' ? (sessionEndTime || nowObj.toISOString()) : null;
 
     // lastActiveTime from live user activity listeners

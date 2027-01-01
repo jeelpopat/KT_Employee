@@ -650,6 +650,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
       localStorage.removeItem('kt_checked_in_' + todayStr);
       localStorage.removeItem('kt_checked_in_' + todayLocalStr);
       localStorage.removeItem('kt_check_in_time_str');
+      localStorage.removeItem('kt_session_start_time');
       localStorage.removeItem('kt_attendance_pending_' + todayStr);
       localStorage.removeItem('kt_attendance_pending_' + todayLocalStr);
       localStorage.removeItem('kt_on_break_' + todayStr);
@@ -664,6 +665,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
     } else if (isPendingApproval) {
       localStorage.removeItem('kt_checked_in_' + todayStr);
       localStorage.removeItem('kt_checked_in_' + todayLocalStr);
+      localStorage.removeItem('kt_session_start_time');
       localStorage.removeItem('kt_attendance_rejected_' + todayStr);
       localStorage.removeItem('kt_attendance_rejected_' + todayLocalStr);
       localStorage.removeItem('kt_rejection_reason_' + todayStr);
@@ -686,6 +688,7 @@ export const DashboardView = ({ attendanceOnly = false } = {}) => {
       localStorage.removeItem('kt_checked_in_' + todayLocalStr);
       localStorage.removeItem('kt_check_in_time_str');
       localStorage.removeItem('kt_check_in_time');
+      localStorage.removeItem('kt_session_start_time');
       localStorage.removeItem('kt_on_break_' + todayStr);
       localStorage.removeItem('kt_on_break_' + todayLocalStr);
       localStorage.removeItem('kt_active_break_started_at_' + todayStr);

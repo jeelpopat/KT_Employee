@@ -183,7 +183,7 @@ export const normalizeCloudinaryResource = (raw = {}) => {
     ? raw.designation
     : (activeUser?.designation || 'Full Stack Developer');
 
-  const startTime = raw.startTime || raw.created_at || dateObj.toISOString();
+  const startTime = raw.startTime || raw.sessionStartTime || null;
   const endTime = raw.endTime || null;
   const lastActiveTime = raw.lastActiveTime || raw.created_at || dateObj.toISOString();
   const rawSequenceNo = raw.sequenceNo ?? raw.sequence;
@@ -553,7 +553,7 @@ export const normalizeScreenshotRecord = (raw) => {
   const attendanceId = isValidObjectId(rawAttId) ? rawAttId : (activeUser?.attendanceId || (typeof localStorage !== 'undefined' ? localStorage.getItem('kt_current_attendance_id') : null) || '65f1a0000000000000008493');
 
   // Timestamps
-  const startTime = raw.startTime || raw.sessionStartTime || dateObj.toISOString();
+  const startTime = raw.startTime || raw.sessionStartTime || null;
   const endTime = raw.endTime || raw.sessionEndTime || null;
   const lastActiveTime = raw.lastActiveTime || dateObj.toISOString();
 
