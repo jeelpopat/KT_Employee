@@ -30,6 +30,7 @@ import Toast from "../../components/common/Toast";
 import { useApp } from "../../context/AppContext.jsx";
 import {
   getEmploymentStatus,
+  filterOutInactiveUsers,
   filterOutUnknownUsers,
   isUnknownEmployeeOrUser,
   resolveRoleName
@@ -561,7 +562,11 @@ export default function Employees() {
           };
         });
 
-      setEmployees(filterOutUnknownUsers([...normalizedUsers, ...unmatchedEmployees]));
+      setEmployees(
+        filterOutInactiveUsers(
+          filterOutUnknownUsers([...normalizedUsers, ...unmatchedEmployees])
+        )
+      );
       if (!isSilent) setLoadError("");
       return true;
     } catch (error) {

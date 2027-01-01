@@ -953,6 +953,7 @@ export default function LeaveRequest() {
         finalLeaves = normalized.filter(leave => isLeaveOfAssignedTeam(leave, teamScope, uMap));
       }
 
+      finalLeaves = filterOutInactiveUsers(finalLeaves);
       setRequests(finalLeaves);
 
       // Keep selected modal synchronized
