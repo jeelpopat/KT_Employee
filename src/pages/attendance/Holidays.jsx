@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LoadingScreen, TableSkeleton } from '../../components/common/Loader.jsx';
-import { Loader2, Calendar, Trash2, XCircle, Edit3, Save } from 'lucide-react';
+import { Loader2, Calendar, Trash2, XCircle, Edit3 } from 'lucide-react';
 import { useConfirm } from '../../components/common/ConfirmDialog';
 import api, { invalidateCache } from '../../api/axios.js';
 import {
   DEFAULT_SATURDAY_HOLIDAY_WEEKS,
-  expandHolidayDates,
-  normalizeSaturdayHolidayWeeks
+  expandHolidayDates
 } from '../../utils/holidayUtils.js';
 import { BASE_URL } from '../../api/config';
 
@@ -83,11 +82,7 @@ export default function Holidays() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [view, setView] = useState('calendar');
   const [showModal, setShowModal] = useState(false);
-  const [officeSettings, setOfficeSettings] = useState({});
-  const [saturdayHolidayWeeks, setSaturdayHolidayWeeks] = useState(DEFAULT_SATURDAY_HOLIDAY_WEEKS);
-  const [scheduleLoading, setScheduleLoading] = useState(true);
-  const [scheduleSaving, setScheduleSaving] = useState(false);
-  const [scheduleMessage, setScheduleMessage] = useState({ type: '', message: '' });
+  const [saturdayHolidayWeeks] = useState(DEFAULT_SATURDAY_HOLIDAY_WEEKS);
   const [deleteError, setDeleteError] = useState('');
   const [deletingHolidayId, setDeletingHolidayId] = useState('');
   const titleInputRef = useRef(null);
@@ -199,110 +194,6 @@ export default function Holidays() {
   useEffect(() => {
     fetchHolidays();
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    const loadSaturdaySchedule = async () => {
-      let storedSettings = {};
-      try {
-        const parsedSettings = JSON.parse(localStorage.getItem('kt_office_settings') || '{}');
-        if (parsedSettings && typeof parsedSettings === 'object' && !Array.isArray(parsedSettings)) {
-          storedSettings = parsedSettings;
-        }
-      } catch (storageError) {
-        console.warn('Could not read locally cached office settings:', storageError);
-      }
-
-      try {
-        const response = await api.get('/api/office/settings', { skipCache: true });
-        const payload = response.data?.settings ||
-          response.data?.data?.settings ||
-          response.data?.data ||
-          response.data;
-        if (response.data?.success === false || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
-          throw new Error(response.data?.message || 'Office schedule settings have an invalid format.');
-        }
-
-        const settings = { ...storedSettings, ...payload };
-        settings.weekendDays = (Array.isArray(settings.weekendDays) ? settings.weekendDays : ['Sunday'])
-          .filter((day) => String(day).toLowerCase() !== 'saturday');
-        if (!active) return;
-        setOfficeSettings(settings);
-        setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(settings.saturdayHolidayWeeks));
-        localStorage.setItem('kt_office_settings', JSON.stringify(settings));
-        setScheduleMessage({ type: '', message: '' });
-      } catch (loadError) {
-        console.error('Failed to load shared Saturday holiday schedule:', loadError);
-        if (active) {
-          setOfficeSettings(storedSettings);
-          setSaturdayHolidayWeeks(normalizeSaturdayHolidayWeeks(storedSettings.saturdayHolidayWeeks));
-          setScheduleMessage({
-            type: 'warning',
-            message: "Company schedule could not be loaded from the server. Showing this browser's saved schedule, or the default 2nd and 4th Saturdays."
-          });
-        }
-      } finally {
-        if (active) setScheduleLoading(false);
-      }
-    };
-
-    loadSaturdaySchedule();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleSaveSaturdaySchedule = async () => {
-    const selectedWeeks = normalizeSaturdayHolidayWeeks(saturdayHolidayWeeks);
-    const nextSettings = {
-      ...officeSettings,
-      weekendDays: (Array.isArray(officeSettings.weekendDays) ? officeSettings.weekendDays : ['Sunday'])
-        .filter((day) => String(day).toLowerCase() !== 'saturday'),
-      saturdayHolidayWeeks: selectedWeeks
-    };
-    setScheduleSaving(true);
-    setScheduleMessage({ type: '', message: '' });
-
-    try {
-      localStorage.setItem('kt_office_settings', JSON.stringify(nextSettings));
-      setOfficeSettings(nextSettings);
-      setSaturdayHolidayWeeks(selectedWeeks);
-    } catch (saveError) {
-      console.error('Failed to save Saturday schedule in this browser:', saveError);
-      setScheduleMessage({
-        type: 'error',
-        message: 'Could not save the Saturday schedule in this browser.'
-      });
-      setScheduleSaving(false);
-      return;
-    }
-
-    try {
-      const response = await api.post('/api/office/settings', nextSettings);
-      if (response.data?.success === false || response.data?.error === true) {
-        throw new Error(response.data.message || 'The company schedule was not saved.');
-      }
-
-      setScheduleMessage({ type: 'success', message: 'Saturday holiday schedule saved for the company.' });
-    } catch (saveError) {
-      console.error('Company-wide Saturday schedule save failed:', saveError);
-      setScheduleMessage({
-        type: 'warning',
-        message: `Saved on this browser only. Company-wide saving failed: ${saveError.message || 'settings API unavailable'}.`
-      });
-    } finally {
-      setScheduleSaving(false);
-    }
-  };
-
-  const toggleSaturdayHolidayWeek = (week) => {
-    setSaturdayHolidayWeeks((currentWeeks) => normalizeSaturdayHolidayWeeks(
-      currentWeeks.includes(week)
-        ? currentWeeks.filter((currentWeek) => currentWeek !== week)
-        : [...currentWeeks, week]
-    ));
-    setScheduleMessage({ type: '', message: '' });
-  };
 
   const resetForm = (shouldClose = true) => {
     setEditingId(null);
@@ -864,56 +755,6 @@ export default function Holidays() {
           </button>
         </div>
       )}
-
-      <section className="rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Saturday Holiday Schedule</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Choose which Saturdays are company holidays. By default, the 2nd and 4th Saturdays are off.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleSaveSaturdaySchedule}
-            disabled={scheduleLoading || scheduleSaving}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#034665] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#045d86] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {scheduleSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            {scheduleSaving ? 'Saving...' : 'Save Schedule'}
-          </button>
-        </div>
-
-        <fieldset disabled={scheduleLoading || scheduleSaving} className="mt-4 flex flex-wrap gap-3">
-          {[1, 2, 3, 4, 5].map((week) => (
-            <label key={week} className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
-              <input
-                type="checkbox"
-                checked={saturdayHolidayWeeks.includes(week)}
-                onChange={() => toggleSaturdayHolidayWeek(week)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-              />
-              {week === 1 ? '1st' : week === 2 ? '2nd' : week === 3 ? '3rd' : `${week}th`} Saturday
-            </label>
-          ))}
-          {scheduleLoading && <span className="text-xs text-slate-500">Loading saved schedule...</span>}
-        </fieldset>
-
-        {scheduleMessage.message && (
-          <p
-            role={scheduleMessage.type === 'error' ? 'alert' : 'status'}
-            className={`mt-3 text-xs ${
-              scheduleMessage.type === 'error'
-                ? 'text-rose-700'
-                : scheduleMessage.type === 'warning'
-                  ? 'text-amber-700'
-                  : 'text-emerald-700'
-            }`}
-          >
-            {scheduleMessage.message}
-          </p>
-        )}
-      </section>
 
       <div>
         {error && (

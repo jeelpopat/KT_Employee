@@ -46,6 +46,7 @@ import { useApp } from '../../context/AppContext';
 import { BASE_URL } from '../../api/config.js';
 import { classifyCheckInTime } from '../../utils/attendanceRules.js';
 import { useAttendanceRules } from '../../hooks/useAttendanceRules.js';
+import { getAttendanceMonthKey } from '../../utils/timelineUtils.js';
 
 const ATTENDANCE_URL =
   `${BASE_URL}/api/attendance/admin/all`;
@@ -1790,7 +1791,7 @@ export default function AttendanceLogs() {
       const res = await fetch(url, { headers });
       if (res.ok) {
         const data = await res.json();
-        const records = data.attendance || data.data || normalizeLogs(data);
+        const records = normalizeLogs(data);
         const mapped = records.map((item, index) => mapLog(item, index, attendanceRules));
         mapped.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
         setEmployeeHistoryList(mapped);
@@ -2394,8 +2395,7 @@ export default function AttendanceLogs() {
     if (!log) return false;
     // Month filter: e.g. "2026-11"
     if (empHistoryMonth && empHistoryMonth !== 'all') {
-      const d = String(log.date || '');
-      if (!d.startsWith(empHistoryMonth)) return false;
+      if (getAttendanceMonthKey(log.date) !== empHistoryMonth) return false;
     }
     // Status filter
     if (empHistoryStatus && empHistoryStatus !== 'all') {

@@ -8,7 +8,11 @@ import {
   getPendingAttendanceCountForDate,
   getTodayAttendance,
 } from '../src/services/attendanceService.js';
-import { getAttendanceTimelineRecords } from '../src/utils/timelineUtils.js';
+import {
+  filterAttendanceRecordsByMonth,
+  getAttendanceMonthKey,
+  getAttendanceTimelineRecords
+} from '../src/utils/timelineUtils.js';
 
 const requests = [];
 api.defaults.adapter = async (config) => {
@@ -44,6 +48,31 @@ assert.deepEqual(
   [{ date: '2026-12-20' }]
 );
 assert.deepEqual(getAttendanceTimelineRecords({ data: { records: [] } }), []);
+
+const monthlyRecords = [
+  { date: '2026-12-31T18:30:00.000Z' },
+  { date: '2027-01-01' },
+  { date: '2027-02-01' },
+  { checkInTime: '2027-01-31T10:00:00.000Z' },
+  { attendanceDate: '31/12/2026' },
+];
+assert.deepEqual(
+  filterAttendanceRecordsByMonth(monthlyRecords, '2027-01'),
+  [monthlyRecords[1], monthlyRecords[3]],
+  'Monthly filtering must keep only records in the selected calendar month'
+);
+assert.deepEqual(
+  filterAttendanceRecordsByMonth(monthlyRecords, '2026-12'),
+  [monthlyRecords[0], monthlyRecords[4]],
+  'Monthly filtering must include historical records with an attendanceDate'
+);
+assert.deepEqual(
+  filterAttendanceRecordsByMonth(monthlyRecords, 'invalid'),
+  monthlyRecords,
+  'An unset month must leave records unchanged'
+);
+assert.equal(getAttendanceMonthKey('31/01/2027'), '2027-01');
+assert.equal(getAttendanceMonthKey('2027-01-31T10:00:00.000Z'), '2027-01');
 
 let pendingCountRequest;
 api.defaults.adapter = async (config) => {

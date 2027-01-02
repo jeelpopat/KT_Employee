@@ -855,6 +855,10 @@ export default function CheckInRequest() {
 
   const [actioningId, setActioningId] = useState(null);
 
+  const [bulkApproving, setBulkApproving] = useState(false);
+
+  const [bulkActionMessage, setBulkActionMessage] = useState("");
+
   const [rejectingRequest, setRejectingRequest] = useState(null);
 
   const [rejectionReason, setRejectionReason] = useState("");
@@ -1194,7 +1198,7 @@ export default function CheckInRequest() {
     try {
       if (!token) {
         setError("Please login first.");
-        return;
+        return false;
       }
 
       // 1. Resolve authentic Admin / HR approver ID (who is taking action)
@@ -1499,6 +1503,7 @@ export default function CheckInRequest() {
       setTimeout(() => {
         fetchPendingRequests(filterStatus, selectedDate, true);
       }, 300);
+      return true;
     } catch (err) {
       console.error(
         "Attendance Action Error:",
@@ -1509,9 +1514,41 @@ export default function CheckInRequest() {
         err.message ||
           "Failed to update request status."
       );
+      return false;
     } finally {
       setActioningId(null);
     }
+  };
+
+  const handleApproveAll = async () => {
+    const pendingRequests = filteredRequests.filter(
+      (request) => String(request.approvalStatus || "").toLowerCase().trim() === "pending"
+    );
+
+    if (bulkApproving || pendingRequests.length === 0) return;
+
+    const confirmed = window.confirm(
+      `Approve ${pendingRequests.length} pending check-in request${pendingRequests.length === 1 ? "" : "s"}?`
+    );
+    if (!confirmed) return;
+
+    setBulkApproving(true);
+    setBulkActionMessage("");
+    setError("");
+
+    let approvedCount = 0;
+    for (const request of pendingRequests) {
+      const wasApproved = await handleAction(request, "approve");
+      if (wasApproved) approvedCount += 1;
+    }
+
+    setBulkApproving(false);
+    setBulkActionMessage(
+      approvedCount === pendingRequests.length
+        ? `Successfully approved ${approvedCount} check-in request${approvedCount === 1 ? "" : "s"}.`
+        : `Approved ${approvedCount} of ${pendingRequests.length} check-in requests. Review the remaining requests.`
+    );
+    await fetchPendingRequests(filterStatus, selectedDate, true);
   };
 
   // ============================================================
@@ -1931,6 +1968,24 @@ export default function CheckInRequest() {
               </select>
               <ChevronDown size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </div>
+
+            {isAdminOrHr && filteredRequests.some(
+              (request) => String(request.approvalStatus || "").toLowerCase().trim() === "pending"
+            ) && (
+              <button
+                type="button"
+                onClick={handleApproveAll}
+                disabled={bulkApproving || Boolean(actioningId)}
+                className="h-9 px-3.5 text-xs font-medium text-white bg-[#034665] hover:bg-[#02334a] rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5 shadow-2xs font-poppins"
+              >
+                {bulkApproving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                {bulkApproving ? "Approving All..." : "Approve All"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1939,6 +1994,13 @@ export default function CheckInRequest() {
           <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg text-xs font-medium flex items-center gap-2 font-poppins">
             <AlertCircle className="h-4 w-4 shrink-0 text-red-500" />
             <span className="break-words">{error}</span>
+          </div>
+        )}
+
+        {bulkActionMessage && (
+          <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-lg text-xs font-medium flex items-center gap-2 font-poppins">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span className="break-words">{bulkActionMessage}</span>
           </div>
         )}
 
@@ -2086,7 +2148,7 @@ export default function CheckInRequest() {
                           <div className="flex items-center justify-center gap-2">
                             <button
                               type="button"
-                              disabled={Boolean(actioningId)}
+                              disabled={bulkApproving || Boolean(actioningId)}
                               onClick={() => handleAction(req, "approve")}
                               className="h-7 sm:h-8 px-3 text-xs font-medium text-white bg-[#034665] hover:bg-[#02334a] rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
                             >
@@ -2098,7 +2160,7 @@ export default function CheckInRequest() {
 
                             <button
                               type="button"
-                              disabled={Boolean(actioningId)}
+                              disabled={bulkApproving || Boolean(actioningId)}
                               onClick={() => openRejectModal(req)}
                               className="h-7 sm:h-8 px-3 text-xs font-medium text-[#034665] bg-white border border-[#034665]/40 hover:bg-slate-50 rounded-md transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1 shadow-2xs font-poppins"
                             >

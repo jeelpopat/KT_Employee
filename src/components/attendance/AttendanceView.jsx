@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { LoadingScreen } from '../common/Loader.jsx';
 import {
   Clock, Calendar, Search, RotateCcw,
@@ -16,6 +16,7 @@ import {
   deriveAttendanceStatus,
   deduplicateAttendanceRecordsByDate,
   getAttendanceTimelineRecords,
+  filterAttendanceRecordsByMonth,
 } from '../../utils/timelineUtils.js';
 import {
   DEFAULT_SATURDAY_HOLIDAY_WEEKS,
@@ -23,6 +24,11 @@ import {
   isAttendanceHoliday,
   normalizeSaturdayHolidayWeeks
 } from '../../utils/holidayUtils.js';
+
+const getCurrentMonthString = () => {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+};
 
 const getAttendanceSummary = (payload, depth = 0) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || depth > 3) return {};
@@ -57,7 +63,8 @@ export const AttendanceView = () => {
   const [activeFilterTab, setActiveFilterTab] = useState('10days');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('all');
-  const [selectedMonthStr, setSelectedMonthStr] = useState('');
+  const [selectedMonthStr, setSelectedMonthStr] = useState(getCurrentMonthString);
+  const latestAttendanceRequest = useRef(0);
 
   const fetchHolidayDates = async () => {
     setHolidayError('');
@@ -105,11 +112,6 @@ export const AttendanceView = () => {
   };
 
   useEffect(() => {
-    const today = new Date();
-    const y = today.getFullYear();
-    const m = String(today.getMonth() + 1).padStart(2, '0');
-    setSelectedMonthStr(`${y}-${m}`);
-
     // Purge any stale rejection overrides from localStorage so real server data is always loaded
     try {
       Object.keys(localStorage).forEach(key => {
@@ -125,32 +127,36 @@ export const AttendanceView = () => {
   }, []);
 
   const fetchAttendance = async (isSilent = false) => {
+    const requestId = ++latestAttendanceRequest.current;
     if (!isSilent) setIsLoading(true);
 
     try {
       let endpoint = `/api/employee-panel/attendance/timeline`;
+      let requestParams = undefined;
 
       if (activeFilterTab === 'month' && selectedMonthStr) {
         const [year, month] = selectedMonthStr.split('-');
         const startDate = `${year}-${month}-01`;
         const endD = new Date(Number(year), Number(month), 0);
         const endDate = `${endD.getFullYear()}-${String(endD.getMonth() + 1).padStart(2, '0')}-${String(endD.getDate()).padStart(2, '0')}`;
-        endpoint += `?startDate=${startDate}&endDate=${endDate}`;
+        requestParams = { startDate, endDate };
       } else if (activeFilterTab === 'month') {
-        endpoint += `?filter=thisMonth`;
+        requestParams = { filter: 'thisMonth' };
       } else if (activeFilterTab === '10days') {
-        endpoint += `?filter=last10days`;
+        requestParams = { filter: 'last10days' };
       } else if (activeFilterTab === '7days') {
-        endpoint += `?filter=last7days`;
+        requestParams = { filter: 'last7days' };
       } else if (activeFilterTab === 'today') {
-        endpoint += `?filter=today`;
+        requestParams = { filter: 'today' };
       }
 
       // Fetch timeline records and authoritative today's attendance simultaneously
       const [tlResponse, todayResponse] = await Promise.allSettled([
-        api.get(endpoint, { skipCache: true }),
+        api.get(endpoint, { params: requestParams, skipCache: true }),
         activeFilterTab === 'today' ? Promise.resolve(null) : getTodayAttendance()
       ]);
+
+      if (requestId !== latestAttendanceRequest.current) return;
 
       let data = [];
       let summary = {};
@@ -305,11 +311,12 @@ export const AttendanceView = () => {
       });
 
     } catch (error) {
+      if (requestId !== latestAttendanceRequest.current) return;
       console.error("Failed to fetch timeline attendance:", error);
       setAttendanceError('Could not load attendance history. Please try again.');
       setAttendanceRecords([]);
     } finally {
-      if (!isSilent) setIsLoading(false);
+      if (requestId === latestAttendanceRequest.current) setIsLoading(false);
     }
   };
 
@@ -331,6 +338,7 @@ export const AttendanceView = () => {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      latestAttendanceRequest.current += 1;
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -363,12 +371,15 @@ export const AttendanceView = () => {
       !otherStatuses.some((value) => value.includes('leave') || value.includes('pending') || value.includes('reject')) &&
       !['present', 'late', 'half day', 'checked in', 'on break', 'completed'].includes(status);
   };
-  const excludedHolidayAbsences = attendanceRecords.filter((record) =>
+  const monthRecords = activeFilterTab === 'month'
+    ? filterAttendanceRecordsByMonth(attendanceRecords, selectedMonthStr)
+    : attendanceRecords;
+  const excludedHolidayAbsences = monthRecords.filter((record) =>
     isHolidayRecord(record) && hasNoAttendance(record)
   ).length;
   const absentDaysWithoutHolidays = Math.max(0, summaryStats.absentDays - excludedHolidayAbsences);
 
-  const filteredRecords = attendanceRecords.filter(record => {
+  const filteredRecords = monthRecords.filter(record => {
     if (isHolidayRecord(record)) return false;
     const matchesSearch = (record.date || '').includes(searchQuery);
     const matchesStatus = selectedStatusFilter === 'all' || 
