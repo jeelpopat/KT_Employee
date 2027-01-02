@@ -786,6 +786,10 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
           taskData = payload.data;
         } else if (Array.isArray(payload?.tasks)) {
           taskData = payload.tasks;
+        } else if (Array.isArray(payload?.data?.tasks)) {
+          taskData = payload.data.tasks;
+        } else if (Array.isArray(payload?.data?.items)) {
+          taskData = payload.data.items;
         }
       } catch (err1) {
         console.warn("Primary task fetch (/api/task/all) error, trying fallback:", err1.message);
@@ -805,6 +809,10 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
             taskData = payload2.data;
           } else if (Array.isArray(payload2?.tasks)) {
             taskData = payload2.tasks;
+          } else if (Array.isArray(payload2?.data?.tasks)) {
+            taskData = payload2.data.tasks;
+          } else if (Array.isArray(payload2?.data?.items)) {
+            taskData = payload2.data.items;
           }
         } catch (err2) {
           // fallback error handled
@@ -881,6 +889,17 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
           } catch (e3) {
             console.warn("Could not fetch user/all or users/all:", e3);
           }
+        }
+
+        try {
+          const employeeRes = await axios.get(`${EMPLOYEE_URL}?includeInactive=false`, { headers });
+          const employeeUsers = employeeRes?.data?.employees ||
+            employeeRes?.data?.employeesList ||
+            employeeRes?.data?.data ||
+            (Array.isArray(employeeRes?.data) ? employeeRes.data : []);
+          if (Array.isArray(employeeUsers)) allUsers = [...allUsers, ...employeeUsers];
+        } catch (employeeError) {
+          console.warn("Could not fetch employee/list for team leader options:", employeeError);
         }
       }
 
@@ -1149,7 +1168,14 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
     try {
       if (!isSilent) setLoading(true);
       const res = await axios.get(`${BASE_URL}/all`);
-      const projectData = res.data.data || res.data.projects || res.data;
+      const projectPayload = res.data?.data ?? res.data?.projects ?? res.data;
+      const projectData = Array.isArray(projectPayload)
+        ? projectPayload
+        : Array.isArray(projectPayload?.projects)
+          ? projectPayload.projects
+          : Array.isArray(projectPayload?.data)
+            ? projectPayload.data
+            : [];
       
       const processedProjects = (projectData || []).map(project => {
         let teamLeadName = "";
@@ -3151,8 +3177,8 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
                     onChange={(e) => setDailyProjectFilter(e.target.value)}
                     className="bg-transparent text-xs sm:text-sm font-medium text-slate-700 focus:outline-none cursor-pointer"
                   >
-                    <option value="all">All Status</option>
-                    {Array.from(new Set(accessibleDailyReports.map(r => r.projectId?.projectName || r.projectId?.name || r.projectName || r.remarks || 'Other').filter(Boolean))).map((p) => (
+                    <option value="all">All Projects</option>
+                    {Array.from(new Set(accessibleDailyReports.map(r => r.projectId?.projectName || r.projectId?.name || r.projectName).filter(Boolean))).map((p) => (
                       <option key={p} value={p}>{p}</option>
                     ))}
                   </select>
@@ -3160,13 +3186,13 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
 
                 {/* Priority / Employee Filter */}
                 <div className="flex items-center bg-white border border-slate-200 rounded-lg px-3 py-1.5">
-                  <span className="text-xs sm:text-sm font-medium text-slate-500 mr-1">Priority:</span>
+                  <span className="text-xs sm:text-sm font-medium text-slate-500 mr-1">Employee:</span>
                   <select
                     value={dailyEmployeeFilter}
                     onChange={(e) => setDailyEmployeeFilter(e.target.value)}
                     className="bg-transparent text-xs sm:text-sm font-medium text-slate-700 focus:outline-none cursor-pointer"
                   >
-                    <option value="all">All</option>
+                    <option value="all">All Employees</option>
                     {Array.from(new Set(accessibleDailyReports.map(r => r.employeeId?.name || r.employeeName || (typeof r.employeeId === 'string' ? r.employeeId : '')).filter(Boolean))).map((emp) => (
                       <option key={emp} value={emp}>{emp}</option>
                     ))}
@@ -3192,7 +3218,7 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
             {/* Daily Reports Table */}
             <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200/80">
-                <h3 className="text-xs sm:text-sm font-semibold text-slate-800">Processed Monthly Payroll Records</h3>
+                <h3 className="text-xs sm:text-sm font-semibold text-slate-800">Daily Work Reports</h3>
               </div>
 
               {isDailyReportsLoading ? (
@@ -3205,12 +3231,12 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
                 const filtered = accessibleDailyReports.filter((report) => {
                   const empName = (report.employeeId?.name || report.employeeName || report.name || '').toLowerCase();
                   const empEmail = (report.employeeId?.email || report.email || '').toLowerCase();
-                  const projName = (report.projectId?.projectName || report.projectId?.name || report.projectName || report.remarks || 'Other').toLowerCase();
+                  const projName = (report.projectId?.projectName || report.projectId?.name || report.projectName || '').toLowerCase();
                   const work = (report.todaysWork || report.workUpdate || report.description || '').toLowerCase();
                   const tomorrow = (report.tomorrowPlan || report.tomorrow_plan || '').toLowerCase();
 
                   const matchesQuery = !q || empName.includes(q) || empEmail.includes(q) || projName.includes(q) || work.includes(q) || tomorrow.includes(q);
-                  const rawProj = report.projectId?.projectName || report.projectId?.name || report.projectName || report.remarks || 'Other';
+                  const rawProj = report.projectId?.projectName || report.projectId?.name || report.projectName || '';
                   const matchesProject = dailyProjectFilter === 'all' || rawProj === dailyProjectFilter;
                   const rawEmp = report.employeeId?.name || report.employeeName || (typeof report.employeeId === 'string' ? report.employeeId : '');
                   const matchesEmp = dailyEmployeeFilter === 'all' || rawEmp === dailyEmployeeFilter;
@@ -3256,7 +3282,7 @@ const [projectTeamMembers, setProjectTeamMembers] = useState({
                           const empEmail = report.employeeId?.email || report.email || "";
                           const empRole = report.employeeId?.role || report.role || "";
                           const isEmpTL = isTeamLeadRole(empRole) || (empRole || '').toLowerCase().includes('lead');
-                          const projName = report.projectId?.projectName || report.projectId?.name || report.projectName || report.remarks || "Digital marketing";
+                          const projName = report.projectId?.projectName || report.projectId?.name || report.projectName || "No project";
                           
                           const { dateStr, timeStr } = formatReportDateTime(report.createdAt || report.date || report.reportDate);
                           const hours = report.hoursWorked ?? report.hours ?? 8;

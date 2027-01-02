@@ -17,6 +17,7 @@ import {
   fetchTeamsList
 } from '../../utils/teamLeadUtils.js';
 import { normalizeTaskStatus, getProgressForStatus } from '../../utils/taskUtils.js';
+import { isUserActive, isUnknownEmployeeOrUser } from '../../utils/roleFilters.js';
 import { showToast } from '../common/Toast.jsx';
 import { EmployeeAvatar } from '../common/EmployeeAvatar.jsx';
 
@@ -264,6 +265,8 @@ export const ProjectView = () => {
   const [companyStaff, setCompanyStaff] = useState([]);
   const [teamRoster, setTeamRoster] = useState([]);
   const [formError, setFormError] = useState('');
+  const [staffLoading, setStaffLoading] = useState(true);
+  const [staffError, setStaffError] = useState('');
 
   useEffect(() => {
     if (!selectedProjectModal) return;
@@ -351,18 +354,46 @@ export const ProjectView = () => {
   // Fetch company staff for assigning team leads, employees
   useEffect(() => {
     const fetchStaff = async () => {
+      setStaffLoading(true);
+      setStaffError('');
       try {
-        const [staffRes, teams] = await Promise.allSettled([
-          api.get('/api/users/all'),
+        const [staffRes, employeeRes, teams] = await Promise.allSettled([
+          api.get('/api/users/all?includeInactive=false'),
+          api.get('/api/employee/list?includeInactive=false'),
           fetchTeamsList()
         ]);
-        const list = staffRes.status === 'fulfilled'
-          ? (staffRes.value.data?.users || staffRes.value.data?.data || [])
+        const readList = (result, fields) => result.status === 'fulfilled'
+          ? (result.value.data?.[fields[0]] ||
+             result.value.data?.[fields[1]] ||
+             (Array.isArray(result.value.data) ? result.value.data : []) ||
+             [])
           : [];
-        setCompanyStaff(Array.isArray(list) ? list : []);
+        const users = readList(staffRes, ['users', 'data']);
+        const employees = readList(employeeRes, ['employees', 'employeesList']);
+        const combined = [...users, ...employees].filter((staff) =>
+          staff &&
+          isUserActive(staff) &&
+          !isUnknownEmployeeOrUser(staff)
+        );
+        const staffById = new Map();
+        combined.forEach((staff) => {
+          const id = String(staff._id || staff.id || staff.employeeID || staff.employeeId || '').trim();
+          const email = String(staff.email || '').trim().toLowerCase();
+          const key = id ? `id:${id}` : email ? `email:${email}` : '';
+          if (key && !staffById.has(key)) staffById.set(key, staff);
+        });
+        const list = Array.from(staffById.values());
+        setCompanyStaff(list);
         setTeamRoster(teams.status === 'fulfilled' && Array.isArray(teams.value) ? teams.value : []);
+        if (staffRes.status === 'rejected' && employeeRes.status === 'rejected') {
+          throw staffRes.reason || employeeRes.reason;
+        }
       } catch (e) {
         console.warn('Could not load company staff for project assignments', e);
+        setCompanyStaff([]);
+        setStaffError(e?.response?.data?.message || e?.message || 'Unable to load team leaders.');
+      } finally {
+        setStaffLoading(false);
       }
     };
     fetchStaff();
@@ -1610,7 +1641,15 @@ export const ProjectView = () => {
                     }))}
                     className="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-indigo-500 cursor-pointer"
                   >
-                    <option value="">-- Select Team Leader --</option>
+                    <option value="">
+                      {staffLoading
+                        ? 'Loading team leaders...'
+                        : staffError
+                          ? 'Team leader list unavailable'
+                          : teamLeads.length === 0
+                            ? 'No eligible team leaders'
+                            : '-- Select Team Leader --'}
+                    </option>
                     {teamLeads.map(st => (
                       <option key={st._id || st.id || st.employeeId} value={st._id || st.id || st.employeeId}>
                         {st.fullName || st.name || st.email} ({getStaffRole(st) || 'Team Leader'}) - {st.email}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { 
   User, Mail, Phone, Shield, Calendar, Briefcase, MapPin, Activity,
   CheckCircle2, AlertCircle, ArrowRight, Sparkles 
@@ -32,6 +32,7 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const submitInProgressRef = useRef(false);
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -44,6 +45,11 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
 
     if (!email.trim()) {
       setError('Official Email Address is required.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(email.trim())) {
+      setError('Please enter a valid email address.');
       return;
     }
 
@@ -72,6 +78,8 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
       return;
     }
 
+    if (submitInProgressRef.current) return;
+    submitInProgressRef.current = true;
     setIsLoading(true);
 
     try {
@@ -100,20 +108,29 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
         status: 'pending',
         isApproved: false,
         approved: false,
-        isActive: false,
-        // Backend API schema fallback: include default secure temporary password
-        password: 'Kevalon@' + new Date().getFullYear()
+        isActive: false
       };
 
       // Try /api/auth/register first, fallback to /api/users/register
+      let registrationResponse;
       try {
-        await api.post('/api/auth/register', payload);
+        registrationResponse = await api.post('/api/auth/register', payload);
       } catch (authErr) {
         if (authErr.response?.status === 404) {
-          await api.post('/api/users/register', payload);
+          registrationResponse = await api.post('/api/users/register', payload);
         } else {
           throw authErr;
         }
+      }
+
+      const responseData = registrationResponse?.data;
+      if (
+        !registrationResponse ||
+        registrationResponse.status < 200 ||
+        registrationResponse.status >= 300 ||
+        responseData?.success === false
+      ) {
+        throw new Error(responseData?.message || 'The backend did not confirm account registration.');
       }
 
       clearAuth();
@@ -131,13 +148,20 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
       showToast('Registration successful. Please sign in to continue.', 'success');
     } catch (err) {
       console.error('Registration error:', err);
+      const responseMessage = err.response?.data?.message || err.response?.data?.error;
+      const normalized = String(responseMessage || err.message || '').toLowerCase();
       const errorMessage =
-        err.response?.data?.message ||
-        err.response?.data?.error ||
-        err.message ||
-        'Registration failed. Please check your details and try again.';
+        err.response?.status === 409 ||
+        normalized.includes('already exists') ||
+        normalized.includes('duplicate') ||
+        normalized.includes('already registered')
+          ? 'An account with this email already exists.'
+          : responseMessage ||
+            err.message ||
+            'Registration failed. Please check your details and try again.';
       setError(errorMessage);
     } finally {
+      submitInProgressRef.current = false;
       setIsLoading(false);
     }
   };

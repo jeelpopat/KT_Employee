@@ -339,7 +339,7 @@ const fetchAllMembers = async () => {
     let usersList = [];
     try {
       const usersRes = await fetch(
-        `${API_BASE}/users/all`,
+        `${API_BASE}/users/all?includeInactive=true`,
         { headers }
       );
       if (usersRes.ok) {
@@ -359,7 +359,7 @@ const fetchAllMembers = async () => {
     let employeesList = [];
     try {
       const employeesRes = await fetch(
-        `${API_BASE}/employee/list`,
+        `${API_BASE}/employee/list?includeInactive=true`,
         { headers }
       );
       if (employeesRes.ok) {
@@ -745,12 +745,21 @@ const fetchAllMembers = async () => {
       const desig = normalize(user.designation);
       if (role === 'admin' || desig.includes('administrator') || desig === 'admin') return;
 
-      const email = normalize(user.email);
-      const uid = normalize(user._id || user.id);
-      const dedupeKey = (email && email.includes('@')) ? email : uid;
-      if (!dedupeKey || membersMap.has(dedupeKey)) return;
-
       const employee = findEmployeeForUser(user);
+      const employeeRecordId = normalize(employee?._id || employee?.id);
+      const employeeCode = normalize(employee?.employeeID || employee?.employeeId);
+      const userId = normalize(user._id || user.id);
+      const email = normalize(user.email);
+      const dedupeKey = employeeRecordId
+        ? `employee:${employeeRecordId}`
+        : employeeCode
+          ? `code:${employeeCode}`
+          : userId
+            ? `user:${userId}`
+            : email
+              ? `email:${email}`
+              : '';
+      if (!dedupeKey || membersMap.has(dedupeKey)) return;
 
       const member = buildMember(user, employee, index);
       if (member) {
@@ -765,9 +774,19 @@ const fetchAllMembers = async () => {
       const desig = normalize(employee.designation);
       if (role === 'admin' || desig.includes('administrator') || desig === 'admin') return;
 
+      const employeeRecordId = normalize(employee._id || employee.id);
+      const employeeCode = normalize(employee.employeeID || employee.employeeId);
+      const userId = normalize(employee.userID?._id || employee.userID || employee.userId?._id || employee.userId);
       const email = normalize(employee.email || employee.userID?.email || employee.userId?.email);
-      const uid = normalize(employee.userID?._id || employee.userID || employee.userId?._id || employee.userId || employee._id);
-      const dedupeKey = (email && email.includes('@')) ? email : uid;
+      const dedupeKey = employeeRecordId
+        ? `employee:${employeeRecordId}`
+        : employeeCode
+          ? `code:${employeeCode}`
+          : userId
+            ? `user:${userId}`
+            : email
+              ? `email:${email}`
+              : '';
       if (!dedupeKey || membersMap.has(dedupeKey)) return;
 
       const user = findUserForEmployee(employee);

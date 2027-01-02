@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { 
   Mail, Lock, Eye, EyeOff, ShieldCheck, ArrowRight, 
   Shield, User, CheckCircle2, AlertCircle, Phone,
@@ -34,6 +34,7 @@ export const LoginView = ({
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const submitInProgressRef = useRef(false);
 
   // Register Form States (When in register mode)
   const [regName, setRegName] = useState('');
@@ -150,6 +151,11 @@ export const LoginView = ({
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(regEmail.trim())) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
     if (regPhone.trim() && !/^\d{10}$/.test(regPhone.trim())) {
       setError('Phone Number must contain exactly 10 digits.');
       return;
@@ -180,6 +186,8 @@ export const LoginView = ({
       return;
     }
 
+    if (submitInProgressRef.current) return;
+    submitInProgressRef.current = true;
     setIsLoading(true);
 
     try {
@@ -193,7 +201,7 @@ export const LoginView = ({
         : regDesignation.trim();
 
       const payload = {
-        name: regName.trim().toLowerCase(),
+        name: regName.trim(),
         email: regEmail.trim().toLowerCase(),
         phone: formattedPhone || undefined,
         phoneNumber: formattedPhone || undefined,
@@ -207,19 +215,28 @@ export const LoginView = ({
         status: 'pending',
         isApproved: false,
         approved: false,
-        isActive: false,
-        // Backend API schema compatibility fallback
-        password: 'Kevalon@' + new Date().getFullYear()
+        isActive: false
       };
 
+      let registrationResponse;
       try {
-        await api.post('/api/auth/register', payload);
+        registrationResponse = await api.post('/api/auth/register', payload);
       } catch (authErr) {
         if (authErr.response?.status === 404) {
-          await api.post('/api/users/register', payload);
+          registrationResponse = await api.post('/api/users/register', payload);
         } else {
           throw authErr;
         }
+      }
+
+      const responseData = registrationResponse?.data;
+      if (
+        !registrationResponse ||
+        registrationResponse.status < 200 ||
+        registrationResponse.status >= 300 ||
+        responseData?.success === false
+      ) {
+        throw new Error(responseData?.message || 'The backend did not confirm account registration.');
       }
 
       clearAuth();
@@ -227,18 +244,24 @@ export const LoginView = ({
         clearApiCache();
       }
       setEmail(regEmail.trim().toLowerCase());
-      setRegSuccess(false);
-      setMode('login');
+      setRegSuccess(true);
       showToast('Registration submitted. An administrator must approve your account before you can sign in.', 'success');
     } catch (err) {
       console.error('Registration error:', err);
+      const responseMessage = err.response?.data?.message || err.response?.data?.error;
+      const normalized = String(responseMessage || err.message || '').toLowerCase();
       const errorMessage =
-        err.response?.data?.message ||
-        err.response?.data?.error ||
-        err.message ||
-        'Registration failed. Please check your inputs and try again.';
+        err.response?.status === 409 ||
+        normalized.includes('already exists') ||
+        normalized.includes('duplicate') ||
+        normalized.includes('already registered')
+          ? 'An account with this email already exists.'
+          : responseMessage ||
+            err.message ||
+            'Registration failed. Please check your inputs and try again.';
       setError(errorMessage);
     } finally {
+      submitInProgressRef.current = false;
       setIsLoading(false);
     }
   };
@@ -534,7 +557,7 @@ export const LoginView = ({
                       Account Registered!
                     </h3>
                     <p className="mt-1 text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-                      Your workspace account has been created for <span className="font-semibold text-slate-700">{regEmail}</span>. You can now sign in to your workspace.
+                      Your registration was submitted for <span className="font-semibold text-slate-700">{regEmail}</span>. You will be able to sign in after an administrator approves the account.
                     </p>
                   </div>
                   <button

@@ -38,7 +38,8 @@ import {
   filterOutUnknownUsers,
   isUnknownEmployeeOrUser,
   isTeamLeadRole,
-  resolveRoleName
+  resolveRoleName,
+  isUserActive
 } from "../utils/roleFilters";
 
 export default function Dashboard() {
@@ -326,24 +327,23 @@ export default function Dashboard() {
       ? extractDashboardList(usersResult.value.data, ["users", "employees", "data"])
       : [];
 
-    const filteredEmployees = filterOutUnknownUsers(filterOutFinanceUsers(employees));
-    const filteredUsers = filterOutUnknownUsers(filterOutFinanceUsers(users));
+    const filteredEmployees = filterOutUnknownUsers(filterOutFinanceUsers(employees))
+      .filter(isUserActive);
+    const filteredUsers = filterOutUnknownUsers(filterOutFinanceUsers(users))
+      .filter(isUserActive);
     const identities = new Set();
     const allEmployees = [...filteredEmployees, ...filteredUsers].filter((person) => {
       const email = String(person?.email || person?.userID?.email || person?.userId?.email || "")
         .trim()
         .toLowerCase();
-      const ids = [
-        person?._id,
-        person?.id,
-        person?.employeeID,
-        person?.employeeId,
-        person?.userID,
-        person?.userId,
-      ].map((value) => String(value?._id || value?.id || value || "").trim().toLowerCase()).filter(Boolean);
+      const employeeRecordId = String(person?.employeeRecordId || person?.employee?._id || "").trim().toLowerCase();
+      const employeeId = String(person?.employeeID || person?.employeeId || person?.employeeCode || "").trim().toLowerCase();
+      const userId = String(person?._id || person?.id || "").trim().toLowerCase();
       const personIdentities = [
+        ...(employeeRecordId ? [`employee:${employeeRecordId}`] : []),
+        ...(employeeId ? [`code:${employeeId}`] : []),
+        ...(userId ? [`user:${userId}`] : []),
         ...(email ? [`email:${email}`] : []),
-        ...ids.map((id) => `id:${id}`),
       ];
       if (personIdentities.some((identity) => identities.has(identity))) return false;
       personIdentities.forEach((identity) => identities.add(identity));
@@ -434,6 +434,7 @@ export default function Dashboard() {
 
     const teamLeadsFromUsers = [...userList, ...employeeList]
       .filter((user) => {
+        if (!isUserActive(user)) return false;
         const employee = findEmployee(user);
         const member = { ...employee, ...user };
         const roleName = resolveRoleName(member, roleNamesById);

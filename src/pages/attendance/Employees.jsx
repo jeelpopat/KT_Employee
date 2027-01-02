@@ -30,7 +30,6 @@ import Toast from "../../components/common/Toast";
 import { useApp } from "../../context/AppContext.jsx";
 import {
   getEmploymentStatus,
-  filterOutInactiveUsers,
   filterOutUnknownUsers,
   isUnknownEmployeeOrUser,
   resolveRoleName
@@ -360,8 +359,8 @@ export default function Employees() {
 
       const companyId = getUserCompanyId(user);
       const [usersResponse, employeesResponse, rolesResponse, activityResponse] = await Promise.allSettled([
-        api.get("/api/users/all", { timeout: 15000, skipCache: true }),
-        api.get("/api/employee/list", { timeout: 15000, skipCache: true }),
+        api.get("/api/users/all?includeInactive=true", { timeout: 15000, skipCache: true, includeInactiveEmployees: true }),
+        api.get("/api/employee/list?includeInactive=true", { timeout: 15000, skipCache: true, includeInactiveEmployees: true }),
         companyId
           ? api.get("/api/role", { params: { companyId }, timeout: 15000, skipCache: true })
           : Promise.reject(new Error("Cannot resolve employee roles without a company ID.")),
@@ -563,11 +562,24 @@ export default function Employees() {
           };
         });
 
-      setEmployees(
-        filterOutInactiveUsers(
-          filterOutUnknownUsers([...normalizedUsers, ...unmatchedEmployees])
-        )
-      );
+      const directoryRecords = filterOutUnknownUsers([...normalizedUsers, ...unmatchedEmployees]);
+      const canonicalEmployees = new Map();
+      directoryRecords.forEach((record) => {
+        const employeeRecordId = String(record.employeeRecordId || record.employeeRecord?._id || '').trim().toLowerCase();
+        const userId = String(record.userId || record.userID || record.user?.id || record._id || '').trim().toLowerCase();
+        const email = String(record.email || '').trim().toLowerCase();
+        const employeeCode = String(record.employeeID || record.employeeCode || record.employeeId || '').trim().toLowerCase();
+        const canonicalKey =
+          (employeeRecordId ? `employee:${employeeRecordId}` : '') ||
+          (userId ? `user:${userId}` : '') ||
+          (employeeCode ? `code:${employeeCode}` : '') ||
+          (email ? `email:${email}` : '');
+        if (!canonicalKey) return;
+        if (!canonicalEmployees.has(canonicalKey)) {
+          canonicalEmployees.set(canonicalKey, record);
+        }
+      });
+      setEmployees(Array.from(canonicalEmployees.values()));
       if (!isSilent) setLoadError("");
       return true;
     } catch (error) {
