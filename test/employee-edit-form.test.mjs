@@ -69,3 +69,48 @@ test('edit form reads personal details from a nested profile object', () => {
   assert.equal(values.bloodGroup, 'AB+');
   assert.equal(values.address, 'Ahmedabad, Gujarat');
 });
+
+test('edit form reads mobile app personal details from nested snake-case fields', () => {
+  const values = getEmployeeEditFormData({
+    name: 'Vansh Patel',
+    email: 'vansh@example.com',
+    personalDetails: {
+      phone_number: '+91 98765 43210',
+      date_of_birth: '2000-06-15T00:00:00.000Z',
+      blood_group: 'O+',
+      gender: 'Male',
+      current_address: {
+        address_line1: '21 Main Road',
+        city: 'Ahmedabad',
+        state: 'Gujarat',
+        postal_code: '380001',
+      },
+    },
+  });
+
+  assert.equal(values.mobile, '9876543210');
+  assert.equal(values.dob, '2000-06-15');
+  assert.equal(values.bloodGroup, 'O+');
+  assert.equal(values.gender, 'male');
+  assert.equal(values.address, '21 Main Road, Ahmedabad, Gujarat, 380001');
+});
+
+test('edit form reads personal details from the employeeData response shape', () => {
+  const values = getEmployeeEditFormData({
+    name: 'Vansh Patel',
+    email: 'vansh@example.com',
+    employeeData: {
+      phoneNumber: '9876543210',
+      dateOfBirth: '2000-06-15',
+      bloodGroup: 'O+',
+      gender: 'Male',
+      currentAddress: 'Ahmedabad, Gujarat',
+    },
+  });
+
+  assert.equal(values.mobile, '9876543210');
+  assert.equal(values.dob, '2000-06-15');
+  assert.equal(values.bloodGroup, 'O+');
+  assert.equal(values.gender, 'male');
+  assert.equal(values.address, 'Ahmedabad, Gujarat');
+});

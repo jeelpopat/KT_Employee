@@ -16,10 +16,23 @@ const getDataSources = (employee) => {
     'employeeId',
     'employeeID',
     'employeeDetails',
+    'employeeProfile',
+    'employeeData',
     'profile',
+    'profileData',
+    'personal',
+    'personalInfo',
+    'personalDetails',
+    'contact',
+    'contactDetails',
     'user',
+    'userObj',
+    'userDetails',
     'userId',
     'userID',
+    'member',
+    'assignedEmployee',
+    'emp',
     'currentUserProfile',
     'data',
   ];
@@ -52,11 +65,11 @@ const getAddress = (...values) => {
     if (typeof value === 'string' && value.trim()) return value;
     if (value && typeof value === 'object') {
       const address = [
-        value.line1 || value.addressLine1,
-        value.line2 || value.addressLine2,
+        value.line1 || value.addressLine1 || value.address_line1 || value.street,
+        value.line2 || value.addressLine2 || value.address_line2,
         value.city,
         value.state,
-        value.pincode || value.postalCode,
+        value.pincode || value.postalCode || value.postal_code || value.zipCode || value.zip_code,
       ].filter(Boolean).join(', ');
       if (address) return address;
     }
@@ -66,22 +79,27 @@ const getAddress = (...values) => {
 
 export const getEmployeeEditFormData = (employee = {}) => {
   const sources = getDataSources(employee);
-  const fullName = getText(getSourceValue(sources, 'name', 'fullName', 'employeeName')) ||
-    `${getText(getSourceValue(sources, 'firstName'))} ${getText(getSourceValue(sources, 'lastName'))}`.trim();
-  const designation = getDisplayValue(getSourceValue(sources, 'designation', 'position'));
-  const department = getDisplayValue(getSourceValue(sources, 'department', 'departmentName', 'dept'));
-  const dob = getSourceValue(sources, 'dob', 'dateOfBirth', 'birthDate');
+  const fullName = getText(getSourceValue(sources, 'name', 'fullName', 'employeeName', 'employee_name')) ||
+    `${getText(getSourceValue(sources, 'firstName', 'first_name'))} ${getText(getSourceValue(sources, 'lastName', 'last_name'))}`.trim();
+  const designation = getDisplayValue(getSourceValue(sources, 'designation', 'position', 'jobTitle', 'job_title'));
+  const department = getDisplayValue(getSourceValue(sources, 'department', 'departmentName', 'department_name', 'dept'));
+  const dob = getSourceValue(sources, 'dob', 'dateOfBirth', 'date_of_birth', 'birthDate', 'birth_date', 'birthday');
 
   return {
     fullName,
-    email: getText(getSourceValue(sources, 'email')),
+    email: getText(getSourceValue(sources, 'email', 'employeeEmail', 'employee_email')),
     mobile: getText(getSourceValue(
       sources,
       'mobile',
       'mobileNumber',
+      'mobile_no',
+      'mobileNo',
       'phone',
       'phoneNumber',
       'contactNumber',
+      'contactNo',
+      'contact_number',
+      'phone_number',
     )).replace(/\D/g, '').slice(-10),
     designation,
     department,
@@ -100,10 +118,14 @@ export const getEmployeeEditFormData = (employee = {}) => {
     dob: dob ? String(dob).split('T')[0] : '',
     address: getAddress(...sources.flatMap((source) => [
       source.address,
+      source.addressLine,
+      source.address_line,
       source.currentAddress,
+      source.current_address,
       source.permanentAddress,
+      source.permanent_address,
     ])),
-    gender: getText(getSourceValue(sources, 'gender')).trim().toLowerCase(),
-    bloodGroup: getText(getSourceValue(sources, 'bloodGroup')),
+    gender: getText(getSourceValue(sources, 'gender', 'sex')).trim().toLowerCase(),
+    bloodGroup: getText(getSourceValue(sources, 'bloodGroup', 'blood_group')),
   };
 };
