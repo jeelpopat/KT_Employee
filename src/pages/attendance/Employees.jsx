@@ -50,6 +50,7 @@ import {
   createEmployeeEmploymentStatusRequest,
   isEmployeeInactive
 } from "../../utils/employeeEmployment";
+import { getEmployeeEditFormData } from "../../utils/employeeEditForm.js";
 import {
   extractEmployeeDocuments,
   filterEmployeeDocumentsForEmployee,
@@ -938,72 +939,25 @@ export default function Employees() {
     const empRecordId = resolveEmployeeRecordId(employee);
     setSelectedEmployeeId(empRecordId);
 
-    const displayName =
-      employee.name ||
-      `${employee.firstName || ""} ${employee.lastName || ""}`.trim();
-
-    const rawDesig =
-      employee.designation?.name ||
-      employee.designation?.designationName ||
-      employee.designation ||
-      employee.position ||
-      "";
-
-    let rawDept =
-      employee.department?.departmentName ||
-      employee.departmentName ||
-      employee.department ||
-      "";
+    const employeeUserId = normalizeIdentity(employee.userId || employee.userID || employee.user?._id);
+    const currentUserId = normalizeIdentity(user?._id || user?.id);
+    const formValues = getEmployeeEditFormData({
+      ...employee,
+      ...(employeeUserId && employeeUserId === currentUserId
+        ? { currentUserProfile: user }
+        : {}),
+    });
+    const rawDesig = formValues.designation;
+    let rawDept = formValues.department;
 
     if (!rawDept && rawDesig) {
       rawDept = getDepartmentForRole(rawDesig);
     }
 
     setFormData({
-      fullName: displayName,
-      email: employee.email || "",
-      mobile: String(
-        employee.mobile ||
-        employee.phone ||
-        employee.phoneNumber ||
-        employee.contactNumber ||
-        employee.userId?.phoneNumber ||
-        employee.userId?.phone ||
-        employee.userID?.phoneNumber ||
-        employee.userID?.phone ||
-        ""
-      ).replace(/\D/g, "").slice(-10),
+      ...formValues,
       designation: rawDesig,
       department: rawDept,
-      role: (() => {
-        const r = String(employee.role || "").trim().toLowerCase();
-        if (r === "hr") return "hr";
-        if (r === "team lead" || r === "teamlead" || employee.isTeamLead) return "team lead";
-        return r || "employee";
-      })(),
-      dob: employee.dob
-        ? String(employee.dob).split("T")[0]
-        : employee.dateOfBirth
-          ? String(employee.dateOfBirth).split("T")[0]
-          : "",
-      address:
-        typeof employee.address === "string" && employee.address
-          ? employee.address
-          : employee.address?.line1
-            ? [
-              employee.address.line1,
-              employee.address.line2,
-              employee.address.city,
-              employee.address.state,
-              employee.address.pincode,
-            ]
-              .filter(Boolean)
-              .join(", ")
-            : employee.currentAddress ||
-            employee.permanentAddress ||
-            "",
-      gender: String(employee.gender || "").trim().toLowerCase(),
-      bloodGroup: employee.bloodGroup || "",
     });
 
     setShowModal(true);
