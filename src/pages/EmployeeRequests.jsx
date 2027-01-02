@@ -57,6 +57,7 @@ import {
   isEmployeeRequestApproved,
   isEmployeeRequestInactive,
 } from '../utils/employeeRequestCounts.js';
+import { extractEmployeeRequestList } from '../utils/employeeRequestData.js';
 
 const roleLookupCache = new Map();
 const roleFields = ['role', 'userRole', 'roleName', 'employeeRole', 'roleType', 'roleId', 'roleID', 'role_id'];
@@ -275,13 +276,13 @@ const EmployeeRequests = () => {
       const freshUrl = `${BASE_URL}/api/users/all?includeInactive=true&_t=${Date.now()}`;
       try {
         const res = await api.get(`/api/users/all?includeInactive=true&_t=${Date.now()}`, { includeInactiveEmployees: true });
-        userList = Array.isArray(res.data) ? res.data : res.data?.users || res.data?.data || [];
+        userList = extractEmployeeRequestList(res.data, ['users', 'employees', 'employeesList', 'employeeList']);
       } catch {
         // Fallback to direct fetch
         const response = await fetch(freshUrl);
         if (!response.ok) throw new Error('Failed to fetch users');
         const data = await response.json();
-        userList = Array.isArray(data) ? data : data?.users || data?.data || [];
+        userList = extractEmployeeRequestList(data, ['users', 'employees', 'employeesList', 'employeeList']);
       }
 
       let employeeList = [];
@@ -291,18 +292,12 @@ const EmployeeRequests = () => {
           ttl: 0,
           skipCache: true,
         });
-        const employeePayload = employeeResponse.data || {};
-        employeeList = Array.isArray(employeePayload)
-          ? employeePayload
-          : employeePayload.employees ||
-            employeePayload.employeesList ||
-            employeePayload.employeeList ||
-            employeePayload.data?.employees ||
-            employeePayload.data?.employeesList ||
-            employeePayload.data?.employeeList ||
-            employeePayload.data ||
-            [];
-        if (!Array.isArray(employeeList)) employeeList = [];
+        employeeList = extractEmployeeRequestList(employeeResponse.data, [
+          'employees',
+          'employeesList',
+          'employeeList',
+          'users',
+        ]);
       } catch (employeeError) {
         console.warn('Could not load employee records for inactive Employee Requests:', employeeError?.message);
       }

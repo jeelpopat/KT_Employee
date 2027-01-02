@@ -97,6 +97,10 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
         address: address.trim() || undefined,
         department: department || undefined,
         designation: finalDesignation || undefined,
+        status: 'pending',
+        isApproved: false,
+        approved: false,
+        isActive: false,
         // Backend API schema fallback: include default secure temporary password
         password: 'Kevalon@' + new Date().getFullYear()
       };
@@ -280,7 +284,7 @@ export const RegisterView = ({ onBackToLogin, onRegisterSuccess }) => {
                   Registration Successful!
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-                  Your workspace account has been created for <span className="font-semibold text-slate-700">{email}</span>. You can now sign in to your workspace.
+                  Your registration for <span className="font-semibold text-slate-700">{email}</span> is waiting for administrator approval. You can sign in after your account is approved.
                 </p>
               </div>
               <button

@@ -8,6 +8,7 @@ import {
   getEmployeeRequestCounts,
   getEmployeeRequestStatus,
 } from '../src/utils/employeeRequestCounts.js';
+import { extractEmployeeRequestList } from '../src/utils/employeeRequestData.js';
 
 const activeUser = { _id: 'active-user', isActive: true };
 const inactiveUser = { _id: 'inactive-user', employeeStatus: 'Inactive' };
@@ -72,6 +73,27 @@ assert.deepEqual(
     rejected: 0,
   },
   'employee request counts classify revoked approved accounts as inactive'
+);
+assert.deepEqual(
+  extractEmployeeRequestList({
+    success: true,
+    data: {
+      users: [{ _id: 'pending-user', status: 'pending' }],
+      total: 1,
+    },
+  }, ['users', 'employees']),
+  [{ _id: 'pending-user', status: 'pending' }],
+  'employee requests are extracted from nested API response envelopes'
+);
+assert.deepEqual(
+  extractEmployeeRequestList({
+    success: true,
+    data: {
+      employees: [{ _id: 'pending-employee', status: 'pending' }],
+    },
+  }, ['employees', 'employeesList', 'employeeList']),
+  [{ _id: 'pending-employee', status: 'pending' }],
+  'pending employee records are extracted from wrapped employee-list responses'
 );
 
 console.log('Inactive employee directory filtering tests passed.');

@@ -204,6 +204,10 @@ export const LoginView = ({
         address: regAddress.trim() || undefined,
         department: regDepartment || undefined,
         designation: finalDesignation || undefined,
+        status: 'pending',
+        isApproved: false,
+        approved: false,
+        isActive: false,
         // Backend API schema compatibility fallback
         password: 'Kevalon@' + new Date().getFullYear()
       };
@@ -225,7 +229,7 @@ export const LoginView = ({
       setEmail(regEmail.trim().toLowerCase());
       setRegSuccess(false);
       setMode('login');
-      showToast('Registration successful. Please sign in to continue.', 'success');
+      showToast('Registration submitted. An administrator must approve your account before you can sign in.', 'success');
     } catch (err) {
       console.error('Registration error:', err);
       const errorMessage =
